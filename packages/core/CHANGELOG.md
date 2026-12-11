@@ -1,5 +1,11 @@
 # @iconctl/core
 
+## 0.4.2
+
+### Patch Changes
+
+- Ignore hidden Figma nodes in default naming
+
 ## 0.4.1
 
 ### Patch Changes

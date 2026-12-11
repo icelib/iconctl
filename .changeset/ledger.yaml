@@ -54,6 +54,10 @@
   dir: packages/core
   intents:
     - smooth-chairs-fetch
+"@iconctl/core@0.4.2":
+  dir: packages/core
+  intents:
+    - empty-geese-share
 "@iconctl/icons@0.0.1":
   dir: packages/icons
   intents:
