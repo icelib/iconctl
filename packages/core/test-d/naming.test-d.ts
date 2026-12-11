@@ -9,8 +9,11 @@ declare const importedNode: FigmaImportNodeData
 expectAssignable<FigmaNamingNode>(importedNode)
 expectType<string | null>(defaultIconNameForNode(importedNode))
 const parent: FigmaNamingParentNode = { id: '1:1', name: 'Icons', type: 'CANVAS' }
+const hiddenParent: FigmaNamingParentNode = { id: '1:2', name: 'History', type: 'FRAME', visible: false }
 const node: FigmaNamingNode = { id: '2:1', name: 'Bell', type: 'COMPONENT', parents: [parent] as const }
+const hiddenNode: FigmaNamingNode = { id: '2:2', name: 'Hidden', type: 'COMPONENT', visible: false, parents: [parent, hiddenParent] as const }
 expectType<string | null>(defaultIconNameForNode(node))
+expectType<string | null>(defaultIconNameForNode(hiddenNode))
 expectType<string>(toIconName('HTTPServer'))
 expectType<boolean>(shouldSkipName('_hidden'))
 const filter: IconNameOptions = { skipPrefix: ['_'] }

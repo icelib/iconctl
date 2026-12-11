@@ -1,8 +1,8 @@
-import type { FigmaImportNodeData } from '@iconify/tools/lib/import/figma/types/nodes'
+import type { FigmaNamingNode } from '../src/naming'
 import { cleanupIconKeyword } from '@iconify/tools'
 import { defaultIconNameForNode, shouldSkipName, toIconName } from '../src/naming'
 
-function node(partial: Partial<FigmaImportNodeData> & Pick<FigmaImportNodeData, 'name' | 'type'>): FigmaImportNodeData {
+function node(partial: Partial<FigmaNamingNode> & Pick<FigmaNamingNode, 'name' | 'type'>): FigmaNamingNode {
   return {
     id: '1:1',
     width: 24,
@@ -69,6 +69,27 @@ describe('naming', () => {
 
   it('ignores non-icon node types', () => {
     expect(defaultIconNameForNode(node({ name: 'user', type: 'INSTANCE' }))).toBeNull()
+  })
+
+  it('ignores hidden nodes and nodes under hidden ancestors', () => {
+    expect(defaultIconNameForNode(node({ name: 'hidden', type: 'COMPONENT', visible: false }))).toBeNull()
+    expect(defaultIconNameForNode(node({
+      name: 'archived',
+      type: 'COMPONENT',
+      parents: [
+        { id: '0:1', type: 'CANVAS', name: 'Icons', visible: true },
+        { id: '1:2', type: 'FRAME', name: 'History', visible: false },
+      ],
+    }))).toBeNull()
+  })
+
+  it('includes nodes with true or unspecified visibility', () => {
+    expect(defaultIconNameForNode(node({ name: 'visible', type: 'COMPONENT', visible: true }))).toBe('visible')
+    expect(defaultIconNameForNode(node({
+      name: 'current',
+      type: 'COMPONENT',
+      parents: [{ id: '0:1', type: 'CANVAS', name: 'Icons' }],
+    }))).toBe('current')
   })
 
   it('ignores blank, skipped and normalization-empty names', () => {

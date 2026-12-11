@@ -20,7 +20,7 @@ const duplicateIcons = [
   { id: '78:1939', name: 'more' },
 ]
 const expectedNames = ['bell', 'bell-5398-44', 'data-board', 'data-board-5398-45', 'eleme', 'eleme-34-2238', 'more', 'more-78-1939']
-interface FixtureIcon { id: string, name: string, type?: string }
+interface FixtureIcon { id: string, name: string, type?: string, visible?: boolean, parentVisible?: boolean }
 interface FixtureFile { icons: FixtureIcon[], version: string, lastModified: string }
 let cwd: string
 
@@ -77,12 +77,18 @@ function mockFigma(icons: FixtureIcon[] = duplicateIcons) {
           id: '0:1',
           name: 'Icons',
           type: 'CANVAS',
-          children: selected.map(icon => ({
-            type: 'COMPONENT',
-            ...icon,
-            children: [],
-            absoluteBoundingBox: { x: 0, y: 0, width: 24, height: 24 },
-          })),
+          children: selected.map((icon) => {
+            const { parentVisible, ...node } = icon
+            const component = {
+              type: 'COMPONENT',
+              ...node,
+              children: [],
+              absoluteBoundingBox: { x: 0, y: 0, width: 24, height: 24 },
+            }
+            return parentVisible === false
+              ? { id: `frame:${icon.id}`, name: 'History', type: 'FRAME', visible: false, children: [component] }
+              : component
+          }),
         }] },
       })
     }
@@ -179,6 +185,28 @@ it('preflights without images or artifacts and produces the same mappings as a f
   await expectMissing('.iconctl-names.json')
   await expectMissing('icons.json')
   await expectMissing('.iconctl-cache/meta.json')
+})
+
+it('excludes hidden candidates from preflight collisions and sync output', async () => {
+  const fixture = mockFigma([
+    { id: '1:1', name: 'Bell', visible: false },
+    { id: '1:2', name: 'bell' },
+    { id: '1:3', name: 'Archived', parentVisible: false },
+    { id: '1:4', name: 'Visible' },
+  ])
+  const strictConfig = config({
+    sources: [{ type: 'figma', file: fileKey, token: 'fixture', naming: { duplicates: 'error' } }],
+  })
+  const preview = await preflightFigmaNaming({ cwd, config: strictConfig })
+  expect(preview.complete).toBe(true)
+  expect(preview.naming[0]!.mappings.map(mapping => mapping.nodeId)).toEqual(['1:2', '1:4'])
+  expect(preview.issues).toEqual([])
+
+  const result = await sync({ cwd, config: strictConfig })
+  expect(result.complete).toBe(true)
+  expect(Object.keys(result.json.icons)).toEqual(['bell', 'visible'])
+  expect(result.issues).toEqual([])
+  expect(fixture.requests.some(url => url.pathname.includes('/images/'))).toBe(true)
 })
 
 it('runs naming transforms after default filtering and allows explicitly skipping a valid node', async () => {
