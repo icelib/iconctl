@@ -30,6 +30,7 @@ Figma 只是 `iconctl` 的一种来源。设计师维护 Library，然后在 [ic
 - 英文 kebab-case：`arrow-left`、`user-filled`
 - 中文写在描述里
 - `_` 或 `.` 开头视为草稿
+- 图层自身或任一祖先的 `visible` 为 `false` 时，同步会跳过该节点
 
 默认情况下，每个配置的 Figma 来源内，规范化后的名称必须唯一：`Arrow Left` 和 `arrow_left` 都会变成 `arrow-left`。自定义 `iconNameForNode` 也需要返回唯一的最终名称。冲突会报告每个相关节点，在替换产物前终止同步；可以重命名图层、调整命名函数，或显式启用下方命名策略。
 

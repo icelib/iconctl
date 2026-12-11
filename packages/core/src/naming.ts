@@ -2,6 +2,7 @@ export interface FigmaNamingParentNode {
   id: string
   name: string
   type: string
+  visible?: boolean
 }
 
 /** The structural node information available to Figma naming helpers. */
@@ -9,6 +10,7 @@ export interface FigmaNamingNode {
   id: string
   name: string
   type: string
+  visible?: boolean
   parents: readonly FigmaNamingParentNode[]
   width?: number
   height?: number
@@ -49,6 +51,10 @@ export function defaultIconNameForNode(
   node: FigmaNamingNode,
   options: IconNameOptions = {},
 ): string | null {
+  if (node.visible === false || node.parents.some(parent => parent.visible === false)) {
+    return null
+  }
+
   if (shouldSkipName(node.name, options.skipPrefix)) {
     return null
   }

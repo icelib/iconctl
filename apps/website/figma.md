@@ -28,6 +28,7 @@ Keep icons in a dedicated library file, not inside product screens.
 - English kebab-case names: `arrow-left`, `user-filled`
 - Chinese labels belong in the description, not the layer name
 - Drafts start with `_` or `.` and are skipped
+- Nodes hidden themselves or inside a hidden ancestor are skipped
 
 By default, names must be unique within each configured Figma source after normalization: `Arrow Left` and `arrow_left` both become `arrow-left`. A custom `iconNameForNode` hook must also return unique final names. Conflicts report every affected node and stop the default sync before replacing outputs. Rename the layers, adjust the hook or explicitly enable the naming policy below.
 
