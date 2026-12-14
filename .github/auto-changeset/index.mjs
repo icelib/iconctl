@@ -90,8 +90,30 @@ async function prepareEntry(client, pullRequest, files) {
   }
 }
 
-export async function processPullRequest(client, number, { expectedHeadSha } = {}) {
+// Resolve the triggering head using GitHub metadata only. Fork runs may omit pull_requests.
+export async function processWorkflowRun(client, run) {
+  const repository = run?.head_repository?.full_name
+  if (run?.event !== 'pull_request' || run.conclusion !== 'success'
+    || run.path !== '.github/workflows/release-intent-request.yml'
+    || !repository || !run.head_branch || !/^[a-f\d]{40}$/u.test(run.head_sha)) {
+    throw new Error('Invalid release intent request')
+  }
+  const pulls = await client.listIntentPullRequests(repository.split('/')[0], run.head_branch)
+  const matches = pulls.filter(pr => pr.head.repo?.full_name === repository
+    && pr.head.sha === run.head_sha && pr.head.ref === run.head_branch)
+  if (matches.length !== 1) {
+    return { action: 'skipped', reason: 'No unique open PR for this revision' }
+  }
+  return processPullRequest(client, matches[0].number, { expectedHeadSha: run.head_sha, expectedRepository: repository, expectedBranch: run.head_branch })
+}
+
+export async function processPullRequest(client, number, { expectedHeadSha, expectedRepository, expectedBranch } = {}) {
   const pullRequest = await client.getPullRequest(number)
+  if (expectedRepository && (pullRequest.state !== 'open' || pullRequest.base.ref !== 'main'
+    || pullRequest.base.repo.full_name !== client.repository || pullRequest.head.repo?.full_name !== expectedRepository
+    || pullRequest.head.ref !== expectedBranch || (expectedRepository === client.repository && expectedBranch === 'main'))) {
+    return { action: 'skipped', number }
+  }
   if (expectedHeadSha && pullRequest.head.sha !== expectedHeadSha) {
     throw new Error('PR head changed before release intent preparation; approve the latest run.')
   }
@@ -175,11 +197,7 @@ async function main() {
     console.log(JSON.stringify(await backfillPullRequests(client, numbers, { runId: process.env.GITHUB_RUN_ID })))
     return
   }
-  const number = event?.pull_request?.number
-  if (!number) {
-    throw new Error('pull_request event payload is required')
-  }
-  console.log(JSON.stringify(await processPullRequest(client, number, { expectedHeadSha: event.pull_request.head.sha })))
+  console.log(JSON.stringify(await processWorkflowRun(client, event?.workflow_run)))
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

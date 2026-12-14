@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 // These workflow scripts run directly in Node, outside the Vitest workspaces.
 // eslint-disable-next-line test/no-import-node-test
 import { test } from 'node:test'
-import { processPullRequest } from './index.mjs'
+import { processPullRequest, processWorkflowRun } from './index.mjs'
 import { checkReleaseIntent } from './packages.mjs'
 
 function clientFixture({ files = ['apps/cli/src/index.ts'], privatePackage = false, changedHead = false, fork = false } = {}) {
@@ -42,6 +42,27 @@ function clientFixture({ files = ['apps/cli/src/index.ts'], privatePackage = fal
   }
   return { client, contents, writes, files }
 }
+
+test('workflow runs resolve the unique open PR and reject stale or unrelated runs', async () => {
+  const { client, writes } = clientFixture()
+  const pr = await client.getPullRequest()
+  pr.head.sha = 'a'.repeat(40)
+  pr.base.ref = 'main'
+  pr.state = 'open'
+  client.repository = pr.base.repo.full_name
+  client.getPullRequest = async () => pr
+  client.listIntentPullRequests = async () => [pr]
+  client.getContent = async filename => filename === 'pnpm-workspace.yaml' ? 'packages: [apps/*]' : undefined
+  const run = { event: 'pull_request', conclusion: 'success', path: '.github/workflows/release-intent-request.yml', head_repository: pr.head.repo, head_branch: pr.head.ref, head_sha: pr.head.sha }
+  assert.deepEqual(await processWorkflowRun(client, run), { action: 'skipped', number: 7 })
+  for (const change of [{ head_sha: 'b'.repeat(40) }, { head_repository: { full_name: 'other/iconctl' } }, { head_branch: 'other' }]) {
+    assert.equal((await processWorkflowRun(client, { ...run, ...change })).reason, 'No unique open PR for this revision')
+  }
+  for (const change of [{ path: 'other' }, { event: 'push' }, { conclusion: 'failure' }]) {
+    await assert.rejects(processWorkflowRun(client, { ...run, ...change }), /Invalid release intent request/)
+  }
+  assert.deepEqual(writes, [])
+})
 
 test('automatic CLI intent satisfies the shared checker', async () => {
   const { client, contents, writes, files } = clientFixture()

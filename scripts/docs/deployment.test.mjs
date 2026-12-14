@@ -304,3 +304,47 @@ test('only confirmed missing Worker permits an initial deployment', async () => 
   assert.equal(await client('scripts/new/deployments', true), undefined)
   await assert.rejects(client('subdomain'), /HTTP 404/u)
 })
+
+test('version metadata may lag deployment visibility without repeating the upload', async () => {
+  for (const scenario of ['visible', 'superseded', 'timeout', 'forbidden', 'lost']) {
+    let uploads = 0
+    let reads = 0
+    const waits = []
+    const client = cloudflareClient({ CLOUDFLARE_API_TOKEN: 'test', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32) }, async (url) => {
+      const state = scenario === 'superseded' && reads > 0 ? activeState(otherVersionId, 'newer') : activeState()
+      if (url.endsWith('/deployments')) {
+        return Response.json({ success: true, result: uploads ? state : { deployments: [] } })
+      }
+      assert.ok(url.endsWith(`/versions/${state.version.id}`))
+      reads++
+      if (scenario === 'forbidden') {
+        return Response.json({ errors: [{ code: 10000 }] }, { status: 403 })
+      }
+      if (reads === 1 || scenario === 'timeout') {
+        return Response.json({ errors: [{ code: 100146 }] }, { status: 404 })
+      }
+      return Response.json({ success: true, result: state.version })
+    })
+    const result = deployVerifiedVersion({
+      client,
+      worker: 'iconctl-docs',
+      identity,
+      wait: async ms => waits.push(ms),
+      upload: async () => {
+        uploads++
+        if (scenario === 'lost') {
+          throw new Error('lost response')
+        }
+        return versionId
+      },
+    })
+    if (scenario === 'visible' || scenario === 'lost') {
+      assert.equal(await result, versionId)
+    }
+    else {
+      await assert.rejects(result, scenario === 'timeout' ? /100146/u : scenario === 'forbidden' ? /HTTP 403/u : /not confirmed active/u)
+    }
+    assert.equal(uploads, 1)
+    assert.deepEqual(waits, scenario === 'timeout' ? [1000, 2000, 4000, 8000, 15000, 15000] : scenario === 'forbidden' ? [] : [1000])
+  }
+})
