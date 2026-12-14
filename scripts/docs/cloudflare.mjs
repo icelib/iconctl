@@ -1,4 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { deploymentMessage } from './identity.mjs'
+
+class PendingVersionError extends Error {}
 
 export function cloudflareClient(env, request = fetch) {
   const token = env.CLOUDFLARE_API_TOKEN
@@ -16,7 +19,11 @@ export function cloudflareClient(env, request = fetch) {
       return undefined
     }
     if (!response.ok || !payload.success) {
-      throw new Error(`Cloudflare verification failed (HTTP ${response.status}, codes: ${(payload.errors ?? []).map(error => error.code).join(', ')}).`)
+      const codes = (payload.errors ?? []).map(error => error.code)
+      const pending = response.status === 404 && codes.length === 1 && codes[0] === 100146
+        && /^scripts\/[^/]+\/versions\/[^/]+$/u.test(endpoint)
+      const Failure = pending ? PendingVersionError : Error
+      throw new Failure(`Cloudflare verification failed (HTTP ${response.status}, codes: ${codes.join(', ')}).`)
     }
     return payload.result
   }
@@ -88,8 +95,24 @@ export function readDeploymentVersion(output, worker) {
   return deployment.version_id
 }
 
-export async function deployVerifiedVersion({ client, worker, identity, upload }) {
-  const existing = await activeMatchingVersion(client, worker, identity, { rejectSuperseded: true })
+// A deployment can become visible before its version metadata. Refresh the
+// deployment as well, so a newer activation always wins during the wait.
+async function confirmVersion(client, worker, identity, wait, rejectSuperseded = false) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await activeMatchingVersion(client, worker, identity, { rejectSuperseded })
+    }
+    catch (error) {
+      if (!(error instanceof PendingVersionError) || attempt >= 6) {
+        throw error
+      }
+      await wait(Math.min(1000 * 2 ** attempt, 15000))
+    }
+  }
+}
+
+export async function deployVerifiedVersion({ client, worker, identity, upload, wait = delay }) {
+  const existing = await confirmVersion(client, worker, identity, wait, true)
   if (existing) {
     return existing
   }
@@ -98,13 +121,13 @@ export async function deployVerifiedVersion({ client, worker, identity, upload }
     versionId = await upload()
   }
   catch (error) {
-    const recovered = await activeMatchingVersion(client, worker, identity)
+    const recovered = await confirmVersion(client, worker, identity, wait)
     if (recovered) {
       return recovered
     }
     throw error
   }
-  const active = await activeMatchingVersion(client, worker, identity)
+  const active = await confirmVersion(client, worker, identity, wait)
   if (active !== versionId) {
     throw new Error('The uploaded documentation version is not confirmed active; retry this same deployment.')
   }
