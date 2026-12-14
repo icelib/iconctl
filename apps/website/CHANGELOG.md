@@ -1,5 +1,12 @@
 # @iconctl/website
 
+## 0.0.2
+
+### Patch Changes
+
+- Updated dependencies:
+  - @iconctl/core@0.4.3
+
 ## 0.0.1
 
 ### Patch Changes
