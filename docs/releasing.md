@@ -1,6 +1,6 @@
 # Release and website operations
 
-The repository uses repoctl 6.0.1 with pnpm 12.6.0 and Node.js 24.22.1.
+The repository uses repoctl 6.6.15 with pnpm 12.29.0 and Node.js 24.22.1.
 All publication workflows belong to `icelib/iconctl`.
 
 ## Stable packages and nightly
@@ -34,6 +34,8 @@ GitHub owner `icelib`, repository `iconctl`, workflow filename
 this publisher. These packages already exist; no bootstrap publication is
 required. Run **Release → mode: oidc-audit** before the first nightly. OIDC token
 exchange alone does not prove that direct publishing is enabled.
+
+The read-only Release Intent Request runs for PRs against main. Automatic Release Intent then checks out the default branch, looks up the open PR by repository, branch and commit, and keeps manual changesets intact. No PR code runs in this second workflow.
 
 For generated release PRs to trigger normal PR checks, configure
 `REPOCTL_APP_CLIENT_ID` (variable) and `REPOCTL_APP_PRIVATE_KEY` (secret) for a
@@ -91,7 +93,7 @@ commits cannot bypass the full release snapshot.
 The internal `docs:build` and `docs:deploy:*` scripts are adapters called by
 repoctl, not standalone production bypasses. Each deployment has a stable
 identity. Only a provider-confirmed version receiving 100% of traffic records
-success; retry the same failed workflow to recover a lost response. A newer
+success; retry the same failed workflow to recover a lost response. Version lookups that return HTTP 404 with code 100146 retry with bounded backoff. Each retry rechecks the active deployment without re-uploading. A newer
 deployment must not be overwritten by an obsolete retry.
 
 ## Local validation

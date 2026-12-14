@@ -1,8 +1,19 @@
-diff --git a/dist/commands-D1KtdxnV.mjs b/dist/commands-D1KtdxnV.mjs
-index 79b651dba83031ed6f414bbc9d7afe77d49ab0a1..8628e1bb5d0f2e906b62b3355e89f7e271774937 100644
---- a/dist/commands-D1KtdxnV.mjs
-+++ b/dist/commands-D1KtdxnV.mjs
-@@ -12521,12 +12521,45 @@ function missingVersionTarget(message, stack) {
+diff --git a/dist/workspace-tasks-5512fbee.mjs b/dist/workspace-tasks-5512fbee.mjs
+index f7b81db512f591223a6e40e9805140591b319ba0..42bc8332a3b0d5a2f76940affe14443cbe56354e 100644
+--- a/dist/workspace-tasks-5512fbee.mjs
++++ b/dist/workspace-tasks-5512fbee.mjs
+@@ -24344,8 +24344,9 @@ async function releaseSnapshot(options) {
+ }
+ // src/commands/release/consumer/workspace.ts
+ /** 使用可原位编辑的 YAML，允许 pnpm 为新依赖追加精确版本例外。 */
+-function consumerWorkspace(packages) {
++function consumerWorkspace(packages, cacheDir) {
+ 	return stringify({
++		...cacheDir ? { cacheDir } : {},
+ 		packages: [],
+ 		overrides: { vitest: "5.1.1" },
+ 		...packages ? { minimumReleaseAgeExclude: packages.map((pkg) => `${pkg.name}@${pkg.version}`) } : {}
+@@ -24369,11 +24370,54 @@ function missingVersionTarget(message, stack) {
  	const resolverMessage = context && message.endsWith(context) ? message.slice(0, -context.length) : message;
  	return (/^No matching version found for (\S+) while fetching it from https:\/\/registry\.npmjs\.org\/(?:\n\nFailed to resolve \1)?\s*$/u.exec(resolverMessage)?.[1])?.replace(/^(?:@[^/@\s]+\/)?[^/@\s]+@npm:/u, "");
  }
@@ -36,23 +47,32 @@ index 79b651dba83031ed6f414bbc9d7afe77d49ab0a1..8628e1bb5d0f2e906b62b3355e89f7e2
 +	}
 +	return true;
 +}
- /** A confirmed upload can precede visibility in pnpm's installation packument. */
- function missingBatchVersion(error, report) {
+ /** Retry only named registry versions; unrelated resolution or authentication errors fail immediately. */
+ function missingRegistryVersion(error, expected) {
  	if (!(error instanceof ConsumerCommandError) || error.command.exitCode === null) return false;
- 	const expected = new Set(report.packages.flatMap((pkg) => [`${pkg.name}@snapshot-nightly`, `${pkg.name}@${pkg.version}`]));
  	let missing = false;
 -	for (const line of `${error.command.stdout}\n${error.command.stderr}`.split("\n").filter((line) => line.trim())) {
 +	const lines = `${error.command.stdout}\n${error.command.stderr}`.replace(/\r\n/gu, "\n").split("\n");
 +	for (const [index, line] of lines.entries()) {
 +		if (!line.trim()) continue;
 +		if (line === "Error: ERR_PNPM_NO_MATCHING_VERSION") return formattedMissingVersion(lines.slice(index), expected);
++		if (line === "Error: ERR_PNPM_TARBALL_HTTP_STATUS") {
++			const fatal = lines.slice(index).join("\n").trimEnd();
++			const path = /^Error: ERR_PNPM_TARBALL_HTTP_STATUS\n\n  × installing dependencies\n  ╰─▶ Tarball server returned HTTP 404 for (https:\/\/registry\.npmjs\.org\/(?:[^\n]|\n      )+)$/u.exec(fatal)?.[1]?.replace(/\n      /gu, "");
++			return !!path && [...expected].some(target => {
++				const at = target.lastIndexOf("@");
++				const name = target.slice(0, at);
++				const version = target.slice(at + 1);
++				return /^\d+\.\d+\.\d+-/u.test(version) && path === `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
++			});
++		}
  		let record;
  		try {
  			record = JSON.parse(line);
-@@ -12548,6 +12581,38 @@ function missingBatchVersion(error, report) {
+@@ -24398,6 +24442,34 @@ function missingBatchVersion(error, report) {
+ 	return missingRegistryVersion(error, new Set(report.packages.flatMap((pkg) => [`${pkg.name}@snapshot-nightly`, `${pkg.name}@${pkg.version}`])));
  }
- //#endregion
- //#region src/commands/release/nightly/consumer/install.ts
+ // src/commands/release/nightly/consumer/install.ts
 +const previousNightlyPublications = new WeakMap();
 +async function readInstalledNightlyManifest(directory, pkg) {
 +	const installed = await realpath(path$1.join(directory, "node_modules", pkg.name));
@@ -79,25 +99,20 @@ index 79b651dba83031ed6f414bbc9d7afe77d49ab0a1..8628e1bb5d0f2e906b62b3355e89f7e2
 +}
 +/** Trust only the exact batch already confirmed in the registry. */
 +function nightlyConsumerWorkspace(report, cacheDirectory) {
-+	return stringify({
-+		packages: [],
-+		minimumReleaseAgeExclude: report.packages.map((pkg) => `${pkg.name}@${pkg.version}`),
-+		...cacheDirectory ? { cacheDir: cacheDirectory } : {}
-+	}, { collectionStyle: "block", lineWidth: 0 });
++	return consumerWorkspace(report.provider === "npm" ? report.packages : void 0, cacheDirectory);
 +}
  /** Retry installation only; accepted uploads and subsequent identity checks are never repeated. */
  async function installNightlyConsumer(report, options, directory, run) {
  	const budget = report.provider === "npm" ? Math.min(9e5, registrySettings(options).visibilityTimeoutMs) : 6e5;
-@@ -12561,6 +12626,8 @@ async function installNightlyConsumer(report, options, directory, run) {
+@@ -24411,6 +24483,7 @@ async function installNightlyConsumer(report, options, directory, run) {
  		const state = path$1.join(directory, `.pnpm-attempt-${attempt++}`);
  		const timeout = Math.floor(Math.min(6e5, remaining()));
  		if (timeout <= 0) break;
-+		// pnpm 12 ignores --config.cache-dir and can persist automatic age exceptions.
 +		await writeFile(path$1.join(directory, "pnpm-workspace.yaml"), nightlyConsumerWorkspace(report, path$1.join(state, "cache")));
  		try {
  			await run("pnpm", [
  				...consumerPnpmOptions,
-@@ -12573,10 +12640,10 @@ async function installNightlyConsumer(report, options, directory, run) {
+@@ -24423,10 +24496,10 @@ async function installNightlyConsumer(report, options, directory, run) {
  				"--registry=https://registry.npmjs.org/",
  				"--reporter=ndjson",
  				`--store-dir=${path$1.join(state, "store")}`,
@@ -111,28 +126,7 @@ index 79b651dba83031ed6f414bbc9d7afe77d49ab0a1..8628e1bb5d0f2e906b62b3355e89f7e2
  		} catch (error) {
  			if (report.provider !== "npm" || !missingBatchVersion(error, report)) throw error;
  			lastFailure = error;
-@@ -12628,7 +12695,7 @@ async function verifyNightlyConsumer(report, options) {
- 				dependencies: Object.fromEntries(report.packages.map((pkg) => [pkg.name, report.provider === "npm" ? "snapshot-nightly" : pkg.locator])),
- 				...!report.packages.some((pkg) => pkg.name === "@types/node") ? { devDependencies: { "@types/node": nodeTypes.version } } : {}
- 			}, null, 2)}\n`),
--			writeFile(path$1.join(directory, "pnpm-workspace.yaml"), "packages: []\n"),
-+			writeFile(path$1.join(directory, "pnpm-workspace.yaml"), nightlyConsumerWorkspace(report)),
- 			writeFile(path$1.join(directory, "user.npmrc"), ""),
- 			writeFile(path$1.join(directory, "global.npmrc"), "")
- 		]);
-@@ -12637,10 +12704,7 @@ async function verifyNightlyConsumer(report, options) {
- 		await installNightlyConsumer(report, options, directory, run);
- 		const validated = [];
- 		for (const pkg of report.packages) {
--			const installed = await realpath(path$1.join(directory, "node_modules", pkg.name));
--			const relative = path$1.relative(directory, installed);
--			if (!relative || relative === ".." || relative.startsWith(`..${path$1.sep}`) || path$1.isAbsolute(relative)) throw new Error(`Nightly consumer resolved ${pkg.name} outside its isolated directory.`);
--			const manifest = JSON.parse(await readFile(path$1.join(installed, "package.json"), "utf8"));
-+			const { installed, manifest } = await readInstalledNightlyManifest(directory, pkg);
- 			if (manifest.name !== pkg.name || manifest.version !== pkg.version || !matchesSnapshotMetadata(manifest.repoctlSnapshot, report.snapshot)) throw new Error(`Nightly consumer installed an unexpected version or identity for ${pkg.name}.`);
- 			const files = report.snapshot.checks?.find((check) => check.name === pkg.name)?.files;
- 			if (!files) throw new Error(`Nightly consumer has no checked artifact manifest for ${pkg.name}.`);
-@@ -12804,12 +12868,20 @@ function validPublishedIdentity(metadata) {
+@@ -24762,12 +24835,20 @@ function validPublishedIdentity(metadata) {
  async function inspectNpmNightly(report, options) {
  	const client = createNightlyRegistry(options);
  	report.latest = {};
@@ -148,7 +142,7 @@ index 79b651dba83031ed6f414bbc9d7afe77d49ab0a1..8628e1bb5d0f2e906b62b3355e89f7e2
 +			version: publication.version,
 +			identity: { kind: identity.kind, commit: identity.commit, buildId: identity.buildId },
 +			identityKey: identity.key,
-+			tag
++			tag: nightlyTag
 +		});
  		if (!identity || identity.commit !== report.commit) {
  			complete = false;

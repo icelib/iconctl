@@ -20,11 +20,11 @@ const implementationEntry = createRequire(repoctlEntry).resolve('@icebreakers/mo
 const { parse: parseYaml, stringify } = createRequire(implementationEntry)('yaml')
 const dist = path.dirname(implementationEntry)
 for (const entry of [repoctlEntry, implementationEntry]) {
-  assert.equal(JSON.parse(readFileSync(path.resolve(entry, '../../package.json'), 'utf8')).version, '6.0.1')
+  assert.equal(JSON.parse(readFileSync(path.resolve(entry, '../../package.json'), 'utf8')).version, '6.6.15')
 }
-const marker = name => `//#region src/commands/release/nightly/consumer/${name}.ts\n`
+const marker = name => `// src/commands/release/nightly/consumer/${name}.ts\n`
 const bundles = readdirSync(dist)
-  .filter(filename => /^commands-.*\.mjs$/u.test(filename))
+  .filter(filename => /^workspace-tasks-.*\.mjs$/u.test(filename))
   .map(filename => readFileSync(path.join(dist, filename), 'utf8'))
   .filter(source => source.includes(marker('install')))
 assert.equal(bundles.length, 1, 'Review the private consumer seam when upgrading repoctl')
@@ -32,11 +32,11 @@ const [bundle] = bundles
 const consumerSource = ['environment', 'run', 'missing-version', 'install'].map((name) => {
   const parts = bundle.split(marker(name))
   assert.equal(parts.length, 2, `Expected one ${name} region`)
-  const end = parts[1].indexOf('//#endregion')
+  const end = parts[1].indexOf('// src/')
   assert.ok(end > 0)
   return parts[1].slice(0, end)
 }).join('\n')
-const identitySource = ['snapshotMetadata', 'matchesSnapshotMetadata', 'snapshotIdentity'].map((name) => {
+const identitySource = ['consumerWorkspace', 'snapshotMetadata', 'matchesSnapshotMetadata', 'snapshotIdentity'].map((name) => {
   const start = bundle.indexOf(`function ${name}(`)
   assert.equal(bundle.split(`function ${name}(`).length, 2)
   const end = bundle.indexOf('\n}', start)
@@ -59,6 +59,8 @@ function loadConsumer() {
     writeFile,
     stringify,
     performance,
+    nightlyTag: 'snapshot-nightly',
+    valid: createRequire(implementationEntry)('semver').valid,
     tag: 'snapshot-nightly',
     registrySettings: () => ({ visibilityTimeoutMs: 30_000 }),
     failureMessage: command => command.output,
@@ -260,7 +262,7 @@ async function createConsumer(root, name, api, report) {
     writeFile(path.join(directory, 'package.json'), `${JSON.stringify({
       name: 'repoctl-nightly-pnpm-regression',
       private: true,
-      packageManager: 'pnpm@12.6.0',
+      packageManager: 'pnpm@12.29.0',
       dependencies: Object.fromEntries(report.packages.map(pkg => [pkg.name, 'snapshot-nightly'])),
     })}\n`),
     writeFile(path.join(directory, 'pnpm-workspace.yaml'), api.nightlyConsumerWorkspace(report)),
@@ -308,7 +310,7 @@ async function assertInstalled(directory, report) {
   assert.equal(JSON.parse(await readFile(recentOnly, 'utf8')).version, '1.0.0', 'The native writer must allow a dependency with no mature candidate')
 }
 
-test('real pnpm 12.6 respects exact nightly exceptions and refreshes retry metadata', { timeout: 90_000 }, async (t) => {
+test('real pnpm 12.29 respects exact nightly exceptions and refreshes retry metadata', { timeout: 90_000 }, async (t) => {
   const api = loadConsumer()
   const previous = publication(api, '1'.repeat(40), 'nightly-pnpm-old')
   const current = publication(api, '2'.repeat(40), 'nightly-pnpm-current')
@@ -329,7 +331,7 @@ test('real pnpm 12.6 respects exact nightly exceptions and refreshes retry metad
       const directory = await createConsumer(root, 'default-age', api, report)
       await writeFile(path.join(directory, 'pnpm-workspace.yaml'), stringify({ packages: [], cacheDir: path.join(directory, 'cache') }, { collectionStyle: 'block', lineWidth: 0 }))
       const { run } = consumerRun(api, directory, registry)
-      assert.equal(await run('pnpm', [...api.consumerPnpmOptions, '--version']), '12.6.0')
+      assert.equal(await run('pnpm', [...api.consumerPnpmOptions, '--version']), '12.29.0')
       await run('pnpm', [...api.consumerPnpmOptions, 'install', '--ignore-scripts', '--registry=https://registry.npmjs.org/', `--store-dir=${path.join(directory, 'store')}`, `--state-dir=${path.join(directory, 'state')}`])
       const installed = JSON.parse(await readFile(path.join(directory, 'node_modules/iconctl/package.json'), 'utf8'))
       assert.equal(installed.version, previous.version, 'The control must exercise native release-age fallback')
@@ -353,7 +355,7 @@ test('real pnpm 12.6 respects exact nightly exceptions and refreshes retry metad
       const requestOffset = (await registry.requests()).length
       const report = reportFor()
       const directory = await createConsumer(root, 'retry', api, report)
-      const expectedWorkspace = { packages: [], minimumReleaseAgeExclude: report.packages.map(pkg => `${pkg.name}@${pkg.version}`) }
+      const expectedWorkspace = { packages: [], overrides: { vitest: '5.1.1' }, minimumReleaseAgeExclude: report.packages.map(pkg => `${pkg.name}@${pkg.version}`) }
       assert.deepEqual(parseYaml(api.nightlyConsumerWorkspace(report)), expectedWorkspace)
       api.previousNightlyPublications.set(report, new Map(report.packages.map(pkg => [pkg.name, previous])))
       let installs = 0
@@ -389,7 +391,7 @@ test('real pnpm 12.6 respects exact nightly exceptions and refreshes retry metad
           assert.ok(requests.some(request => request.phase === phase && request.pathname === `/${pkg.name}`), `Attempt ${phase + 1} must fetch ${pkg.name} metadata from the HTTP registry`)
         }
       }
-      t.diagnostic(`pnpm 12.6.0 performed ${requests.filter(request => !request.pathname.startsWith('/tarballs/')).length} metadata requests across two successful installs`)
+      t.diagnostic(`pnpm 12.29.0 performed ${requests.filter(request => !request.pathname.startsWith('/tarballs/')).length} metadata requests across two successful installs`)
     })
   }
   finally {

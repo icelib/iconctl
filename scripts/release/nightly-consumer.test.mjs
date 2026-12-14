@@ -15,16 +15,16 @@ const { parse: parseYaml, stringify } = createRequire(implementationEntry)('yaml
 const dist = path.dirname(implementationEntry)
 for (const entry of [repoctlEntry, implementationEntry]) {
   const manifest = JSON.parse(readFileSync(path.resolve(entry, '../../package.json'), 'utf8'))
-  assert.equal(manifest.version, '6.0.1', 'Review the nightly patch and private test seam when upgrading repoctl')
+  assert.equal(manifest.version, '6.6.15', 'Review the nightly patch and private test seam when upgrading repoctl')
 }
 
 // repoctl does not export its consumer parser. Load the installed, patched code
 // instead of copying its implementation into a test. Pin the version and require
 // each private region exactly once so upstream changes cannot silently skip it.
 const regionNames = ['run', 'missing-version', 'install']
-const regionMarker = name => `//#region src/commands/release/nightly/consumer/${name}.ts\n`
+const regionMarker = name => `// src/commands/release/nightly/consumer/${name}.ts\n`
 const bundles = readdirSync(dist)
-  .filter(file => /^commands-.*\.mjs$/u.test(file))
+  .filter(file => /^workspace-tasks-.*\.mjs$/u.test(file))
   .map(file => ({ file, source: readFileSync(path.join(dist, file), 'utf8') }))
   .filter(({ source }) => source.includes(regionMarker('missing-version')))
 assert.equal(bundles.length, 1, 'Expected one pinned repoctl consumer bundle')
@@ -33,7 +33,7 @@ const consumerSource = regionNames.map((name) => {
   const marker = regionMarker(name)
   const parts = bundle.split(marker)
   assert.equal(parts.length, 2, `Expected exactly one ${name} region`)
-  const end = parts[1].indexOf('//#endregion')
+  const end = parts[1].indexOf('// src/')
   assert.ok(end > 0, `Missing end of ${name} region`)
   return parts[1].slice(0, end)
 }).join('\n')
@@ -52,7 +52,7 @@ function compiledFunction(name) {
 
 // Include the actual identity validator and inspection boundary as well as the
 // consumer. Registry responses and filesystem reads remain controlled fixtures.
-const publicationSource = ['snapshotMetadata', 'matchesSnapshotMetadata', 'snapshotIdentity', 'object$1', 'validPublishedIdentity', 'inspectNpmNightly']
+const publicationSource = ['consumerWorkspace', 'snapshotMetadata', 'matchesSnapshotMetadata', 'snapshotIdentity', 'registryObject', 'parseDateNightlyVersion', 'validPublishedIdentity', 'inspectNpmNightly']
   .map(compiledFunction)
   .join('\n')
 
@@ -82,6 +82,8 @@ function loadConsumer({
     },
     stringify,
     realpath,
+    nightlyTag: 'snapshot-nightly',
+    valid: createRequire(implementationEntry)('semver').valid,
     tag: 'snapshot-nightly',
     createNightlyRegistry: () => ({ publication }),
     performance: { now: () => now },
@@ -388,6 +390,7 @@ test('visibility retry runs install only, preserves accepted uploads and isolate
     assert.equal(runtime.written[attempt].target, path.join(runtime.directory, 'pnpm-workspace.yaml'))
     assert.deepEqual(parseYaml(runtime.written[attempt].contents), {
       packages: [],
+      overrides: { vitest: '5.1.1' },
       minimumReleaseAgeExclude: batch.packages.map(pkg => `${pkg.name}@${pkg.version}`),
       cacheDir: path.join(state, 'cache'),
     })
@@ -674,5 +677,34 @@ test('installed symlinks cannot escape the isolated consumer or resolve to its r
     assert.deepEqual(runtime.reads, [])
     assert.deepEqual(runtime.waits, [])
     assert.deepEqual(runtime.removed, [])
+  }
+})
+
+// GitHub Actions 49235980961 observed an accepted version before its tarball.
+test('a wrapped npm tarball 404 retries only for the confirmed nightly archive', async () => {
+  for (const name of ['iconctl', '@iconctl/core']) {
+    const archive = `${name}/-/${name.split('/').at(-1)}-${version}.tgz`
+    const fatal = `Error: ERR_PNPM_TARBALL_HTTP_STATUS
+
+  × installing dependencies
+  ╰─▶ Tarball server returned HTTP 404 for https://registry.npmjs.org/
+      ${archive.slice(0, 26)}
+      ${archive.slice(26)}
+`
+    const runtime = installation({ outputs: [{ status: 1, stderr: `${debugRecord}\n${fatal}` }, { status: 0 }] })
+    await runtime.install()
+    assert.deepEqual(runtime.waits, [2000])
+    assert.deepEqual(runtime.report, runtime.before)
+    for (const stderr of [
+      fatal.replace('404', '403'),
+      fatal.replace('registry.npmjs.org', 'example.org'),
+      fatal.replace('.tgz', '1.tgz'),
+      fatal.replace(name, 'unrelated'),
+      `${fatal}Error: ERR_PNPM_TARBALL_INTEGRITY`,
+    ]) {
+      const failed = installation({ outputs: [{ status: 1, stderr }] })
+      await assert.rejects(failed.install(), failed.ConsumerCommandError)
+      assert.equal(failed.calls.length, 1)
+    }
   }
 })

@@ -42,23 +42,16 @@
   "dependencies": {
     "@iconctl/core": "workspace:*",
     "@iconctl/icons": "workspace:*",
-    "@iconify/vue": "^5.0.3",
-    "vue": "^3.5.43"
+    "@iconify/vue": "^5.0.6",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@braintree/sanitize-url": "^7.1.2",
-    "@tailwindcss/vite": "^4.3.3",
-    "cytoscape": "^3.34.3",
-    "cytoscape-cose-bilkent": "^4.1.0",
-    "dayjs": "^1.11.23",
-    "debug": "^4.4.3",
+    "@tailwindcss/vite": "^4.3.5",
     "iconctl": "workspace:*",
-    "mermaid": "^12.0.0",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "6.0.3",
     "vitepress": "^1.6.4",
-    "vitepress-plugin-llms": "^1.14.0",
-    "vitepress-plugin-mermaid": "^2.0.17",
-    "vue-tsc": "^3.3.11",
-    "wrangler": "^4.137.0"
+    "vue-tsc": "^3.4.1",
+    "wrangler": "^4.173.1"
   }
 }

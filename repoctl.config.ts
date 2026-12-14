@@ -18,7 +18,7 @@ export default {
       // Preserve upstream baselines for three-way merges of reviewed overrides.
       suppressions: Object.entries({
         'package.json': 'iconctl package identity, runtime policy and project scripts',
-        'pnpm-workspace.yaml': 'iconctl workspace globs, dependency overrides and traversal patch',
+        'pnpm-workspace.yaml': 'iconctl workspace globs, dependency overrides and nightly consumer patch',
         'repoctl.config.ts': 'iconctl nightly, documentation channels and tooling policy',
         'eslint.config.js': 'Resolve repository tooling from the root when Turbo runs ESLint in a package',
         '.gitignore': 'iconctl generated artifacts and local cache exclusions',
@@ -56,7 +56,6 @@ export default {
               'packages/core/tsdown.config.ts',
               'packages/core/THIRD_PARTY_NOTICES',
               'tsconfig.json',
-              'patches/readdirp@5.1.1.patch',
               'LICENSE',
             ],
             'iconctl': [

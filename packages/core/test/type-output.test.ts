@@ -2,14 +2,16 @@ import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { generateIconNameTypes, renderIconNameTypes, resolveConfig, sync, writeIconNameTypes } from '../src'
 
 const exec = promisify(execFile)
-const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc')
+const require = createRequire(import.meta.url)
+const compiler = join(dirname(require.resolve('typescript/package.json')), require('typescript/package.json').bin.tsc)
+
 let cwd: string
 
 beforeEach(async () => {
