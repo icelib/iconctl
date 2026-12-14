@@ -23,6 +23,7 @@ import {
   UploadStreamError,
   validateDirectory,
 } from './files'
+import { packedFilename } from './npm-pack'
 
 const exec = promisify(execFile)
 interface SourceMapping {
@@ -315,11 +316,8 @@ export async function packageSnapshot(
     cwd: directory,
     env: { ...process.env, NODE_AUTH_TOKEN: '', NPM_BOOTSTRAP_TOKEN: '' },
   })
-  const [pack] = JSON.parse(packed.stdout) as { filename: string }[]
-  if (!pack) {
-    throw new Error('npm pack produced no package')
-  }
-  const tarball = await readFile(resolveInside(directory, pack.filename))
+  const filename = packedFilename(packed.stdout, manifest)
+  const tarball = await readFile(resolveInside(directory, filename))
   return { files, tarball, integrity: integrity(tarball) }
 }
 async function publish(job: Job, client: RunnerApi, work: string) {

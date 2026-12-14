@@ -40,6 +40,9 @@ jobs:
       - name: Check console and runner types
         run: pnpm exec turbo run typecheck --filter=@iconctl/console --filter=@iconctl/console-runner --filter=@iconctl/console-contracts
 
+      - name: Match the release npm version for the real pack tests
+        run: npm install --global npm@12.2.3 --registry=https://registry.npmjs.org
+
       - name: Test runner and contracts
         run: pnpm exec vitest run --project=@iconctl/console-runner --project=@iconctl/console-contracts
 
