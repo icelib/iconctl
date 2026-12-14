@@ -31,6 +31,7 @@ export default {
         '.github/workflows/release-intent-auto.yml': 'Load the shared manifest detector from trusted workflow source',
         '.github/workflows/release-intent-check.yml': 'Validate intent for every affected public workspace',
         '.github/auto-changeset/index.mjs': 'Shared manifest detector for apps and packages',
+        '.github/auto-changeset/github.mjs': 'Resolve the open PR for a workflow_run by head owner, branch and main base',
       }).map(([path, reason]) => ({ id: 'root-asset-drift', path, reason })),
     },
     release: {
