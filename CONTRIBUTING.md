@@ -1,6 +1,6 @@
 # Contributing to iconctl
 
-Use Node.js 24.22.1 (`nvm use`) and pnpm 12.6.0. CI also verifies Node.js 22.23.4.
+Use Node.js 24.22.1 (`nvm use`) and pnpm 12.29.0. CI also verifies Node.js 22.23.4.
 Run `corepack enable`, then `pnpm install --frozen-lockfile`. Lefthook installs
 the commit hooks; `pnpm exec lefthook install` reinstalls them when needed.
 
@@ -33,7 +33,7 @@ public packages. The `release:minor` and `release:major` labels override that
 default. Existing intents are preserved. Fork authors add their own intent.
 The `Automatic Release Intent` workflow can backfill merged PR numbers.
 
-The workspace uses repoctl 6.0.1. Review `pnpm exec repo upgrade --markdown`
+The workspace uses repoctl 6.6.15. Review `pnpm exec repo upgrade --markdown`
 before upgrading and commit `.repoctl/baselines/root` with managed assets.
 Keep project policy in `repoctl.config.ts` and package-level configuration.
 Doctor suppressions identify reviewed project customizations by exact path;

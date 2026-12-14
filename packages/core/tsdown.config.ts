@@ -5,7 +5,7 @@ import { defineConfig } from 'tsdown'
 export default defineConfig({
   entry: { 'index': './src/index.ts', 'naming': './src/naming.ts', 'figma-oauth': './src/figma/oauth.ts', 'watch-worker': './src/watch-worker.ts' },
   format: ['esm', 'cjs'],
-  // Ship the fixed traversal stack; consumers do not inherit workspace patches.
+  // Keep both entry points on the same tested watcher implementation.
   deps: { alwaysBundle: ['chokidar', 'readdirp'], onlyBundle: ['chokidar', 'readdirp'] },
   dts: true,
   clean: true,

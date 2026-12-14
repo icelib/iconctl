@@ -7,7 +7,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { build } from 'tsdown'
-import ts from 'typescript'
+import ts from 'typescript6'
 
 const exec = promisify(execFile)
 const core = fileURLToPath(new URL('..', import.meta.url))
@@ -228,10 +228,12 @@ void watch; void IconctlAbortError; void event; void requestFigmaToken; void exp
   `], consumer)
   process.stdout.write(evaluated.stdout)
 
-  // Control: workspace patch alone, with the original external dependency boundary.
+  // Preserve the original Chokidar 5 race as a negative control for Chokidar 6.
   const comparison = join(fixture, 'patch-only-package')
   await mkdir(comparison)
-  await copyFile(join(core, 'package.json'), join(comparison, 'package.json'))
+  const legacy = JSON.parse(await readFile(join(core, 'package.json'), 'utf8'))
+  legacy.dependencies.chokidar = '5.0.0'
+  await writeFile(join(comparison, 'package.json'), JSON.stringify(legacy))
   await copyFile(join(core, 'THIRD_PARTY_NOTICES'), join(comparison, 'THIRD_PARTY_NOTICES'))
   await build({ cwd: core, config: join(core, 'tsdown.config.ts'), outDir: join(comparison, 'dist'), dts: false, logLevel: 'error', deps: { alwaysBundle: [], onlyBundle: [] } })
   const unpatched = await install('patch-only', [await pack(comparison, join(fixture, 'comparison-package'))])
