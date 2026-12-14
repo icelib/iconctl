@@ -1,5 +1,14 @@
 # iconctl
 
+## 0.4.3
+
+### Patch Changes
+
+- 更新文件监听、图标处理和命令行依赖，保留现有配置、类型导出及 CommonJS 和 ESM 调用方式。
+
+- Updated dependencies:
+  - @iconctl/core@0.4.3
+
 ## 0.4.2
 
 ### Patch Changes

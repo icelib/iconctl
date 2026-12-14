@@ -58,6 +58,10 @@
   dir: packages/core
   intents:
     - empty-geese-share
+"@iconctl/core@0.4.3":
+  dir: packages/core
+  intents:
+    - great-apes-cry
 "@iconctl/icons@0.0.1":
   dir: packages/icons
   intents:
@@ -122,3 +126,7 @@ iconctl@0.4.1:
   dir: apps/cli
   intents:
     - smooth-chairs-fetch
+iconctl@0.4.3:
+  dir: apps/cli
+  intents:
+    - great-apes-cry
