@@ -26,7 +26,7 @@ export default {
         'CONTRIBUTING.md': 'iconctl contribution and release instructions',
         'SECURITY.md': 'Report iconctl vulnerabilities to the iconctl repository',
         '.github/ISSUE_TEMPLATE/config.yml': 'Route discussions to the iconctl repository',
-        '.github/workflows/ci.yml': 'iconctl Node 22/24 matrix and repository verification',
+        '.github/workflows/ci.yml': 'iconctl Node 22/24 cross-platform coverage, Node 26 Linux coverage and repository verification',
         '.github/workflows/release.yml': 'Document the configured iconctl nightly time',
         '.github/workflows/release-intent-auto.yml': 'Load the shared manifest detector from trusted workflow source',
         '.github/workflows/release-intent-check.yml': 'Validate intent for every affected public workspace',

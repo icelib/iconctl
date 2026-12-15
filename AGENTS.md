@@ -60,7 +60,7 @@ pnpm exec repo check
 
 ## Requirements
 
-- Node.js 24.22.1 recommended (`.nvmrc`); CI also verifies 22.23.4
+- Node.js 24.22.1 recommended (`.nvmrc`); CI verifies 22.23.4 and 24.22.1 on Linux and macOS, plus 26.14.0 on Linux
 - pnpm
 - CLI output is English by default; `--lang zh-CN` or `REPOCTL_LANG=zh-CN` selects Simplified Chinese
 

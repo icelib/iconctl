@@ -1,6 +1,6 @@
 # Contributing to iconctl
 
-Use Node.js 24.22.1 (`nvm use`) and pnpm 12.29.0. CI also verifies Node.js 22.23.4.
+Use Node.js 24.22.1 (`nvm use`) and pnpm 12.29.0. CI verifies Node.js 22.23.4 and 24.22.1 on Linux and macOS, plus 26.14.0 on Linux.
 Run `corepack enable`, then `pnpm install --frozen-lockfile`. Lefthook installs
 the commit hooks; `pnpm exec lefthook install` reinstalls them when needed.
 
