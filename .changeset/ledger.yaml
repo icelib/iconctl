@@ -70,6 +70,10 @@
   dir: packages/core
   intents:
     - light-bees-drive
+"@iconctl/core@1.1.0":
+  dir: packages/core
+  intents:
+    - sweet-roses-play
 "@iconctl/icons@0.0.1":
   dir: packages/icons
   intents:
@@ -146,3 +150,7 @@ iconctl@1.0.0:
   dir: apps/cli
   intents:
     - light-bees-drive
+iconctl@1.1.0:
+  dir: apps/cli
+  intents:
+    - sweet-roses-play
