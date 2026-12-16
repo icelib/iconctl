@@ -117,6 +117,30 @@ With name preservation enabled, successful syncs atomically commit `.iconctl-nam
 
 Seed only verified node ownership: generated `icons.json` does not record the original Figma node. Review manifest edits as public API migrations. Entries for deleted nodes remain reserved; removing an entry explicitly releases that assignment. Set different `naming.namespace` values when the same file needs independent naming rules.
 
+## Using sync results directly
+
+A service can use the merged collection and regional Iconify JSON from the same sync. Identify each region by `sourceIndex` and `regionId`. Collections in different directories may share a prefix.
+
+```ts
+import { loadConfig, sync } from '@iconctl/core'
+
+const config = await loadConfig()
+const result = await sync({ config, dryRun: true })
+if (result.complete) {
+  const { json, regionSnapshots = [], namingPolicy, namingManifest } = result
+  for (const { sourceIndex, regionId, json: collection } of regionSnapshots) {
+    console.info(sourceIndex, regionId, collection.prefix, Object.keys(collection.icons))
+  }
+  console.info(json.prefix, namingPolicy, Object.keys(namingManifest?.sources ?? {}))
+}
+```
+
+`regionSnapshots` includes empty collections and works for writes, dry runs and cache hits. Each entry contains `json`, `sourceIndex`, `fileKey`, `regionId`, `prefix`, `count` and the absolute `outputFile`. Dry runs and cache hits return empty `files` and `removedFiles` arrays for Figma jobs.
+
+`resolveFigmaNamingPolicy(config)` and the `namingPolicy` in preflight and sync results use the same rules. The values are `source` for current layer names, `preserve` for saved ownership, `mixed` for both, and `undefined` without Figma sources. Each plan reports its effective `preserveNames`. Complete results expose `namingManifest` only for the sources preserving names in this run. Source-only results omit it. A shared file can contain other sources, so avoid overwriting it with this scoped result.
+
+Use `validateFigmaNamingManifest(value)` to check stored data. Invalid input throws `FIGMA_NAMING_MANIFEST_INVALID`. For snapshots entirely owned by name-preserving Figma sources, `reconcileFigmaNamingManifest(seed, json)` checks every icon and alias. Unique ownership returns `{ complete: true, manifest }` with refreshed active nodes and all historical entries. Otherwise it returns `{ complete: false, missing, ambiguous }` for review. The seed stays unchanged.
+
 ## Progress and host jobs
 
 `onProgress` receives immutable `SyncProgressEvent` objects. Stages include `prepare`, `source`, `document`, `export-url`, `download`, `import`, `process`, `validate`, `export` and `complete`. Events include `timestamp` and may include source coordinates, an icon name, and `completed` / `total`.

@@ -1,6 +1,6 @@
-import type { CheckInputOptions, CheckIssue, CheckOptions, CheckReport, CheckResult, IconDiff, IconNameTypesSummary, IconSetComparison, SvgSpriteSummary, SyncIssue, SyncResult, WriteIconNameTypesOptions, WritePreviewHtmlOptions, WriteSvgSpriteOptions } from '..'
+import type { CheckInputOptions, CheckIssue, CheckOptions, CheckReport, CheckResult, FigmaNamingManifest, FigmaNamingPolicy, FigmaRegionSnapshot, IconDiff, IconNameTypesSummary, IconSetComparison, SvgSpriteSummary, SyncIssue, SyncResult, WriteIconNameTypesOptions, WritePreviewHtmlOptions, WriteSvgSpriteOptions } from '..'
 import { expectError, expectType } from 'tsd'
-import { check, compareIconSets, defineConfig, diffIconSets, IconctlAbortError, IconctlCheckError, IconctlSyncError, parseFigmaFileKey, renderDiffHtml, renderIconNameTypes, renderPreviewHtml, renderSvgSprite, resolveConfig, sync, watch, writeDiffHtml, writeIconNameTypes, writePreviewHtml, writeSvgSprite } from '..'
+import { check, compareIconSets, defineConfig, diffIconSets, IconctlAbortError, IconctlCheckError, IconctlSyncError, parseFigmaFileKey, reconcileFigmaNamingManifest, renderDiffHtml, renderIconNameTypes, renderPreviewHtml, renderSvgSprite, resolveConfig, resolveFigmaNamingPolicy, sync, watch, writeDiffHtml, writeIconNameTypes, writePreviewHtml, writeSvgSprite } from '..'
 
 expectType<string>(parseFigmaFileKey('AbCdEfGhIjKlMnOpQrStUv'))
 const comparison = compareIconSets(undefined, { prefix: 'brand', icons: { arrow: { body: '<path/>' } } })
@@ -42,6 +42,22 @@ expectType<CheckReport>(new IconctlCheckError(report).report)
 expectType<Promise<SyncResult>>(sync({ config, signal: new AbortController().signal }))
 declare const result: SyncResult
 expectType<boolean>(result.complete)
+expectType<FigmaRegionSnapshot[] | undefined>(result.regionSnapshots)
+expectType<FigmaNamingManifest | undefined>(result.namingManifest)
+expectType<FigmaNamingPolicy | undefined>(result.namingPolicy)
+expectType<FigmaNamingPolicy | undefined>(resolveFigmaNamingPolicy(config))
+expectType<string[] | undefined>(result.removedFiles)
+if (result.namingManifest) {
+  const match = reconcileFigmaNamingManifest(result.namingManifest, result.json)
+  if (match.complete) {
+    expectType<FigmaNamingManifest>(match.manifest)
+  }
+  else {
+    expectType<string[]>(match.missing)
+    expectType<string[]>(match.ambiguous)
+  }
+}
+expectError(resolveConfig({ prefix: 'fixture', sources: [], pruneNamingManifest: 'true' }))
 expectType<boolean>(result.diff.deletionsReliable)
 expectType<SyncIssue[]>(result.issues)
 expectType<SyncIssue[]>(new IconctlSyncError([]).issues)

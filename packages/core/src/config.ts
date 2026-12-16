@@ -33,6 +33,8 @@ export interface IconctlConfig {
   cacheDir?: string
   /** Reviewable Figma node/name ownership, separate from disposable caches. */
   namingManifest?: string
+  /** Remove saved assignments for configured source-named Figma identities after a complete sync. */
+  pruneNamingManifest?: boolean
   color?: string | false
   output?: IconctlOutputConfig
   validate?: IconctlValidateConfig
@@ -43,6 +45,8 @@ export interface ResolvedIconctlConfig {
   sources: ResolvedSourceConfig[]
   cacheDir: string
   namingManifest?: string
+  /** Remove saved assignments for configured source-named Figma identities after a complete sync. */
+  pruneNamingManifest?: boolean
   color: string | false
   output: Required<Pick<IconctlOutputConfig, 'json'>> & Omit<IconctlOutputConfig, 'jsonPackage'> & {
     jsonPackage?: JsonPackageOutputConfig
@@ -388,6 +392,12 @@ export function resolveConfig(config: IconctlConfig, configFile?: string): Resol
   }
   if (configFile) {
     resolved.configFile = configFile
+  }
+  if (config.pruneNamingManifest !== undefined) {
+    if (typeof config.pruneNamingManifest !== 'boolean') {
+      throw new IconctlError('iconctl pruneNamingManifest must be a boolean')
+    }
+    resolved.pruneNamingManifest = config.pruneNamingManifest
   }
   if (config.namingManifest !== undefined) {
     if (typeof config.namingManifest !== 'string' || !config.namingManifest.trim()) {

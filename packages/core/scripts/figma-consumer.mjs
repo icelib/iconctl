@@ -199,7 +199,29 @@ try {
   const saved = JSON.parse(await readFile(join(stable.cwd, '.iconctl-names.json'), 'utf8'))
   assert.equal(saved.sources[JSON.stringify([fileKey, ''])].entries['1:1'].name, 'arrow-left')
   assert.equal(saved.sources[JSON.stringify([fileKey, ''])].entries['1:2'].name, 'arrow-left-1-2')
-  assert.equal((await core.sync({ cwd: stable.cwd, config: stableConfig })).notModified, true)
+  const cached = await core.sync({ cwd: stable.cwd, config: stableConfig })
+  assert.equal(cached.notModified, true)
+  assert.equal(core.resolveFigmaNamingPolicy(stableConfig), 'preserve')
+  core.validateFigmaNamingManifest(cached.namingManifest)
+  assert.deepEqual(cached.namingManifest, saved)
+  assert.deepEqual(core.reconcileFigmaNamingManifest(saved, cached.json), { complete: true, manifest: saved })
+  const sourceConfig = core.resolveConfig({
+    prefix: 'brand',
+    pruneNamingManifest: true,
+    sources: [{
+      type: 'figma',
+      file: fileKey,
+      token: 'fixture',
+      regions: { '0:1': { output: { dir: 'regional', prefix: 'ui' } } },
+      naming: { duplicates: 'suffix-node-id', preserveNames: false },
+    }],
+  })
+  const migrated = await core.sync({ cwd: stable.cwd, config: sourceConfig })
+  assert.equal(migrated.namingPolicy, 'source')
+  assert.equal(migrated.namingManifest, undefined)
+  assert.deepEqual(migrated.removedFiles, [join(stable.cwd, '.iconctl-names.json')])
+  assert.deepEqual(migrated.regionSnapshots[0].json, JSON.parse(await readFile(join(stable.cwd, 'regional/ui.json'), 'utf8')))
+  await assert.rejects(readFile(join(stable.cwd, '.iconctl-names.json')), { code: 'ENOENT' })
 
   console.log(JSON.stringify({ mode, runtime: process.version, scenarios: 5, stableNaming: true, documentOnlyPreflight: true, passed: true }))
 }

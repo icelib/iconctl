@@ -72,6 +72,9 @@ function printSyncResult(result: Awaited<ReturnType<typeof sync>>, asJson: boole
       consola.warn(`skipped: ${result.failed.join(', ')}`)
     }
   }
+  for (const file of result.removedFiles ?? []) {
+    consola.info(`Removed naming manifest: ${file}`)
+  }
   if (result.diff.added.length) {
     consola.info(`added: ${result.diff.added.join(', ')}`)
   }

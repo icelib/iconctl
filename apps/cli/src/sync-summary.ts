@@ -15,6 +15,9 @@ export function syncSummary(result: SyncResult) {
     skipped: result.failed,
     issues: result.issues,
     outputFiles: result.files,
+    ...(result.removedFiles ? { removedFiles: result.removedFiles } : {}),
+    ...(result.namingPolicy ? { namingPolicy: result.namingPolicy } : {}),
+    ...(result.regionSnapshots ? { regions: result.regionSnapshots.map(({ json: _json, ...summary }) => summary) } : {}),
     ...(result.naming ? { naming: result.naming } : {}),
   }
 }

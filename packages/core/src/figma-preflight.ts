@@ -1,6 +1,6 @@
 import type { ResolvedIconctlConfig } from './config'
 import type { SyncIssue } from './errors'
-import type { FigmaNamingPlan } from './figma-naming-plan'
+import type { FigmaNamingPlan, FigmaNamingPolicy } from './figma-naming-plan'
 import type { RequestOptions } from './request-options'
 import type { FigmaSourceLoadOptions } from './sources/figma'
 import process from 'node:process'
@@ -8,7 +8,8 @@ import { resolve } from 'pathe'
 import { throwIfAborted } from './abort'
 import { IconctlError } from './errors'
 import { readPreviousIconJson } from './export'
-import { namingManifestPath, readFigmaNamingManifest, usesFigmaNamingManifest } from './figma-naming-plan'
+import { namingManifestPath, readFigmaNamingManifest, resolveFigmaNamingPolicy, usesFigmaNamingManifest } from './figma-naming-plan'
+import { regionTargets } from './region-outputs'
 import { resolveRequestOptions } from './request-options'
 import { loadSources } from './sources/load'
 
@@ -23,6 +24,7 @@ export interface FigmaNamingPreflightOptions extends RequestOptions {
 export interface FigmaNamingPreflightResult {
   complete: boolean
   naming: FigmaNamingPlan[]
+  namingPolicy?: FigmaNamingPolicy
   issues: SyncIssue[]
   publicNames: { added: string[], removed: string[], deletionsReliable: boolean }
   regions: { sourceIndex: number, fileKey: string, regionId: string, count: number, prefix: string, outputFile: string }[]
@@ -32,7 +34,8 @@ export interface FigmaNamingPreflightResult {
 /** Only reads Figma documents. Authentication and transport caches may update. */
 export async function preflightFigmaNaming(options: FigmaNamingPreflightOptions): Promise<FigmaNamingPreflightResult> {
   throwIfAborted(options.signal)
-  if (!options.config.sources.some(source => source.type === 'figma')) {
+  const namingPolicy = resolveFigmaNamingPolicy(options.config)
+  if (!namingPolicy) {
     throw new IconctlError('Naming preflight requires at least one Figma source.')
   }
   const cwd = options.cwd ?? process.cwd()
@@ -95,29 +98,24 @@ export async function preflightFigmaNaming(options: FigmaNamingPreflightOptions)
   const previous = await readPreviousIconJson(resolve(cwd, options.config.output.json))
   const previousNames = new Set([...Object.keys(previous?.icons ?? {}), ...Object.keys(previous?.aliases ?? {})])
   const currentNames = new Set(naming.flatMap(plan => plan.mappings.flatMap(mapping => mapping.name === undefined ? [] : [mapping.name])))
-  const regions = naming.flatMap((plan) => {
-    const source = options.config.sources[plan.sourceIndex]
-    if (source?.type !== 'figma') {
-      return []
-    }
-    const counts = new Map<string, number>()
+  const counts = new Map<number, Map<string, number>>()
+  for (const plan of naming) {
+    const byRegion = new Map<string, number>()
     for (const { regionId } of plan.mappings) {
       if (regionId) {
-        counts.set(regionId, (counts.get(regionId) ?? 0) + 1)
+        byRegion.set(regionId, (byRegion.get(regionId) ?? 0) + 1)
       }
     }
-    return Object.values(source.regions ?? {}).map(region => ({
-      sourceIndex: plan.sourceIndex,
-      fileKey: plan.fileKey,
-      regionId: region.id,
-      count: counts.get(region.id) ?? 0,
-      prefix: region.output.prefix,
-      outputFile: resolve(cwd, region.output.file),
-    }))
-  })
+    counts.set(plan.sourceIndex, byRegion)
+  }
+  const regions = regionTargets(options.config, cwd).map(target => ({
+    ...target,
+    count: counts.get(target.sourceIndex)?.get(target.regionId) ?? 0,
+  }))
   throwIfAborted(options.signal)
   return {
     complete,
+    namingPolicy,
     naming,
     issues,
     regions,

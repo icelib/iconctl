@@ -86,6 +86,9 @@ it('descends into region frames and applies different policies to identical pain
   expect(result.files).toEqual(['icons.json', 'ui/mono.json', 'brand/original.json', '.iconctl-names.json'].map(file => join(cwd, file)))
   const mono = await readJson('ui/mono.json')
   const original = await readJson('brand/original.json')
+  expect(result.regionSnapshots).toEqual([{ ...plan.regions[0], json: mono }, { ...plan.regions[1], json: original }])
+  expect(result.namingPolicy).toBe('preserve')
+  expect(result.namingManifest).toEqual(await readJson('.iconctl-names.json'))
   expect(mono.prefix).toBe('mono')
   const merged = new IconSet(result.json)
   expect(Object.keys(mono.icons)).toEqual(['bell'])
@@ -99,6 +102,9 @@ it('descends into region frames and applies different policies to identical pain
   expect(result.json.icons['bell-2-2']!.body).toContain('#654321')
   const cached = await sync(options)
   expect(cached.notModified).toBe(true)
+  expect(cached.regionSnapshots).toEqual(result.regionSnapshots)
+  expect(cached.namingManifest).toEqual(result.namingManifest)
+  expect(cached.namingPolicy).toBe('preserve')
   expect(cached.naming![0]!.mappings.map(item => item.regionId)).toEqual(['1:1', '1:2'])
   const changed = await sync({ cwd, config: config({ sources: [{ ...source, regions: { '1:1': { ...regions['1:1'], color: false }, '1:2': { ...regions['1:2'], color: 'currentColor' } } }] }) })
   expect(changed.notModified).toBe(false)
@@ -340,4 +346,20 @@ it.each([
 ])('rejects malformed rules %j', (overrides) => {
   const invalid = { ...regions['1:1'], ...overrides }
   expect(() => config({ sources: [{ ...source, regions: { '1:1': invalid } } as unknown as FigmaSourceConfig] })).toThrow(/Figma region/)
+})
+
+it('returns distinct snapshots for repeated prefixes and empty regions even on a first dry-run', async () => {
+  children = [region('1:1', [icon('2:1', 'Bell')])]
+  const rules = { ...source, regions: { ...regions, '1:2': { output: { dir: 'other', prefix: 'mono' } } } }
+  const options = { cwd, config: config({ sources: [rules] }) }
+  const dry = await sync({ ...options, dryRun: true })
+  expect(dry.files).toEqual([])
+  expect(dry.regionSnapshots).toMatchObject([
+    { regionId: '1:1', prefix: 'mono', count: 1, json: { icons: { bell: {} } } },
+    { regionId: '1:2', prefix: 'mono', count: 0, json: { icons: {} } },
+  ])
+  const written = await sync(options)
+  expect(written.regionSnapshots!.map(item => item.json.icons)).toEqual(dry.regionSnapshots!.map(item => item.json.icons))
+  expect(written.namingManifest).toEqual(dry.namingManifest)
+  expect((await sync(options)).regionSnapshots).toEqual(written.regionSnapshots)
 })

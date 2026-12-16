@@ -117,6 +117,30 @@ console.info(report.naming, report.issues)
 
 只补入已核实的节点归属，生成的 `icons.json` 不记录原始 Figma 节点。manifest 修改应按公共 API 迁移审核。删除节点的条目仍保留名称，显式删除条目才会释放该映射。同一文件需要独立命名规则时，使用不同的 `naming.namespace`。
 
+## 直接使用同步结果
+
+服务端可以从同一次同步中取得合并集合和各区的 Iconify JSON。使用 `sourceIndex` 和 `regionId` 区分区域。不同目录中的集合可能使用相同的前缀。
+
+```ts
+import { loadConfig, sync } from '@iconctl/core'
+
+const config = await loadConfig()
+const result = await sync({ config, dryRun: true })
+if (result.complete) {
+  const { json, regionSnapshots = [], namingPolicy, namingManifest } = result
+  for (const { sourceIndex, regionId, json: collection } of regionSnapshots) {
+    console.info(sourceIndex, regionId, collection.prefix, Object.keys(collection.icons))
+  }
+  console.info(json.prefix, namingPolicy, Object.keys(namingManifest?.sources ?? {}))
+}
+```
+
+同步、预演和缓存命中均可读取 `regionSnapshots`，空区域也会返回集合。每项包含 `json`、`sourceIndex`、`fileKey`、`regionId`、`prefix`、`count` 和绝对路径 `outputFile`。预演和缓存命中时 `files` 与 `removedFiles` 均为空数组。
+
+`resolveFigmaNamingPolicy(config)`、预检和同步结果的 `namingPolicy` 采用相同规则。值为 `source`（跟随设计稿）、`preserve`（保留节点归属）或 `mixed`（两者并存）。没有 Figma 来源时策略为 `undefined`。每个来源的计划会给出实际的 `preserveNames`。只有完整结果才会提供 `namingManifest`，其中只包含本次保留名称的来源。全部跟随设计稿时该字段缺省。共享文件可能另有其他来源，避免用结果覆盖整个文件。
+
+读取历史数据时，用 `validateFigmaNamingManifest(value)` 校验结构。格式错误会抛出 `FIGMA_NAMING_MANIFEST_INVALID`。对于完全由保留名称的 Figma 来源生成的快照，`reconcileFigmaNamingManifest(seed, json)` 会逐个核对图标和别名。归属唯一时返回 `{ complete: true, manifest }`，副本保留历史记录并更新活跃节点。否则返回 `{ complete: false, missing, ambiguous }`，便于调用方区分缺失和歧义。原始映射保持不变。
+
 ## 进度与宿主任务
 
 `onProgress` 接收不可变的 `SyncProgressEvent`。阶段包括 `prepare`、`source`、`document`、`export-url`、`download`、`import`、`process`、`validate`、`export` 和 `complete`。事件包含 `timestamp`，并按情况提供来源坐标、图标名和 `completed` / `total`。

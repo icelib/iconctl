@@ -4,7 +4,7 @@ import type { SourceConfig } from '../src/sources/types'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { IconctlSyncError, preflightFigmaNaming, resolveConfig, sync } from '../src'
+import { IconctlSyncError, preflightFigmaNaming, reconcileFigmaNamingManifest, resolveConfig, resolveFigmaNamingPolicy, sync, validateFigmaNamingManifest } from '../src'
 
 const fileKey = 'AbCdEfGhIjKlMnOpQrStUv'
 const otherFileKey = 'ZyXwVuTsRqPoNmLkJiHgFe'
@@ -397,4 +397,142 @@ it('reimports an old completed cache entry that has no naming plan', async () =>
   expect(result.naming![0]!.mappings).toHaveLength(8)
   expect(fixture.requests.some(url => url.pathname.includes('/files/') && url.searchParams.get('depth') === '3')).toBe(true)
   expect((await sync({ cwd, config: resolved })).notModified).toBe(true)
+})
+
+const followSource: SourceConfig = { type: 'figma', file: fileKey, token: 'fixture', naming: { preserveNames: false } }
+
+it('reports source naming and only prunes stale ownership on explicit, complete syncs', async () => {
+  const fixture = mockFigma([{ id: '1:1', name: 'Old' }])
+  await sync({ cwd, config: config() })
+  const before = await manifest()
+  fixture.revise([{ id: '1:1', name: 'New' }, { id: '1:2', name: 'System Management' }])
+  const kept = await sync({ cwd, config: config({ sources: [followSource] }) })
+  expect(kept.json.icons).toHaveProperty('system-management')
+  expect(await manifest()).toEqual(before)
+  expect(kept.namingPolicy).toBe('source')
+  expect(kept.namingManifest).toBeUndefined()
+  const options = { cwd, config: config({ sources: [followSource], pruneNamingManifest: true }) }
+  const dry = await sync({ ...options, dryRun: true })
+  expect(dry.removedFiles).toEqual([])
+  expect(await manifest()).toEqual(before)
+  const result = await sync(options)
+  expect(result.removedFiles).toEqual([join(cwd, '.iconctl-names.json')])
+  expect(result.namingManifest).toBeUndefined()
+  expect(result.naming![0]!.mappings[0]).not.toHaveProperty('previousName')
+  await expectMissing('.iconctl-names.json')
+  const cached = await sync(options)
+  expect(cached.notModified).toBe(true)
+  expect(cached.namingPolicy).toBe('source')
+  expect(cached.removedFiles).toEqual([])
+  await writeFile(join(cwd, '.iconctl-names.json'), JSON.stringify(before))
+  expect((await sync(options)).notModified).toBe(false)
+  await expectMissing('.iconctl-names.json')
+})
+
+it('protects other namespaces, distinguishes mixed policies and scopes the returned ownership', async () => {
+  mockFigma([{ id: '1:1', name: 'Bell' }])
+  const preserved = (namespace: string): SourceConfig => ({ ...followSource, naming: { namespace, prefix: namespace, preserveNames: true } })
+  const sources = [preserved('ui'), preserved('other'), preserved('shared')]
+  await sync({ cwd, config: config({ sources }) })
+  const options = { cwd, config: config({ sources: [preserved('ui'), { ...followSource, naming: { namespace: 'other' } }], pruneNamingManifest: true }) }
+  expect(resolveFigmaNamingPolicy(options.config)).toBe('mixed')
+  const result = await sync(options)
+  expect(result.namingPolicy).toBe('mixed')
+  expect(result.naming!.map(plan => plan.preserveNames)).toEqual([true, false])
+  expect(result.naming![1]!.mappings[0]).not.toHaveProperty('previousName')
+  expect(Object.values(result.namingManifest!.sources).map(item => item.namespace)).toEqual(['ui'])
+  expect(Object.values((await manifest()).sources).map(item => item.namespace).sort()).toEqual(['shared', 'ui'])
+  expect(result.removedFiles).toEqual([])
+})
+
+it('preserves ownership on partial sync, cancellation, and invalid input during pruning', async () => {
+  const fixture = mockFigma([{ id: '1:1', name: 'Bell' }])
+  await sync({ cwd, config: config() })
+  const before = await manifest()
+  const options = { cwd, config: config({ sources: [followSource], pruneNamingManifest: true }) }
+  fixture.revise([{ id: '1:1', name: 'Bell' }, { id: '1:2', name: 'Broken' }])
+  fixture.failedDownloads.add('1:2')
+  const partial = await sync({ ...options, continueOnError: true })
+  expect(partial.complete).toBe(false)
+  expect(partial.removedFiles).toEqual([])
+  expect(partial.namingManifest).toBeUndefined()
+  expect(await manifest()).toEqual(before)
+  fixture.failedDownloads.clear()
+  const controller = new AbortController()
+  await expect(sync({ ...options, signal: controller.signal, onProgress(event) {
+    if (event.stage === 'export') {
+      controller.abort()
+    }
+  } })).rejects.toMatchObject({ code: 'ABORT_ERR' })
+  expect(await manifest()).toEqual(before)
+  await writeFile(join(cwd, '.iconctl-names.json'), 'unrelated')
+  await expect(sync(options)).rejects.toMatchObject({ code: 'FIGMA_NAMING_MANIFEST_INVALID' })
+  expect(await readFile(join(cwd, '.iconctl-names.json'), 'utf8')).toBe('unrelated')
+})
+
+it('reconciles historical icons and aliases without inventing or dropping node ownership', async () => {
+  mockFigma([{ id: '1:1', name: 'Bell' }, { id: '1:2', name: 'More' }])
+  await sync({ cwd, config: config() })
+  const seed = await manifest()
+  const snapshot = { prefix: 'brand', icons: {}, aliases: { more: { parent: 'bell' } } }
+  const result = reconcileFigmaNamingManifest(seed, snapshot)
+  expect(result.complete && Object.values(result.manifest.sources)[0]).toMatchObject({ activeNodeIds: ['1:2'], entries: { '1:1': { name: 'bell' } } })
+  expect(seed).toEqual(await manifest())
+  const other = { ...Object.values(seed.sources)[0]!, namespace: 'other' }
+  seed.sources[JSON.stringify([fileKey, 'other'])] = other
+  expect(reconcileFigmaNamingManifest(seed, { ...snapshot, icons: { added: { body: '' } } })).toEqual({
+    complete: false,
+    missing: ['added'],
+    ambiguous: ['more'],
+  })
+  expect(() => validateFigmaNamingManifest({ version: 1, sources: { invalid: other } })).toThrow(/Invalid Figma naming manifest/)
+})
+
+it('does not discard a reviewed edit made while pruning or allow another manifest writer', async () => {
+  const fixture = mockFigma([{ id: '1:1', name: 'Bell' }])
+  await sync({ cwd, config: config() })
+  const before = await readFile(join(cwd, 'icons.json'), 'utf8')
+  const edited = await manifest()
+  Object.values(edited.sources)[0]!.entries['1:1']!.name = 'reviewed'
+  const barrier = fixture.pauseNextDocument()
+  const pending = sync({ cwd, config: config({ sources: [followSource], pruneNamingManifest: true }) })
+  try {
+    await barrier.entered
+    await expect(sync({ cwd, config: config() })).rejects.toMatchObject({ code: 'FIGMA_NAMING_LOCKED' })
+    await writeFile(join(cwd, '.iconctl-names.json'), JSON.stringify(edited))
+  }
+  finally {
+    barrier.release()
+  }
+  await expect(pending).rejects.toThrow('manifest changed during sync')
+  expect(await manifest()).toEqual(edited)
+  expect(await readFile(join(cwd, 'icons.json'), 'utf8')).toBe(before)
+})
+
+it('retains the same identity if any configured source still preserves it', async () => {
+  mockFigma([{ id: '1:1', name: 'Bell' }])
+  const sources: SourceConfig[] = [followSource, { ...followSource, naming: { preserveNames: true, prefix: 'stable' } }]
+  const result = await sync({ cwd, config: config({ sources, pruneNamingManifest: true }) })
+  expect(result.namingPolicy).toBe('mixed')
+  expect(result.namingManifest).toEqual(await manifest())
+  expect(result.removedFiles).toEqual([])
+})
+
+it('keeps unrelated assignments when all selected sources follow Figma and validates the cleanup flag', async () => {
+  mockFigma([{ id: '1:1', name: 'Bell' }])
+  expect(() => config({ pruneNamingManifest: 'false' as unknown as boolean })).toThrow('pruneNamingManifest')
+  expect(resolveFigmaNamingPolicy(config({ sources: [{ type: 'directory', dir: 'svg' }] }))).toBeUndefined()
+  const custom = { namingManifest: 'saved/names.json' }
+  await sync({ cwd, config: config({ ...custom, sources: [
+    { ...followSource, naming: { preserveNames: true } },
+    { ...followSource, naming: { preserveNames: true, namespace: 'shared', prefix: 'other' } },
+  ] }) })
+  const options = { cwd, config: config({ ...custom, sources: [followSource], pruneNamingManifest: true }) }
+  const result = await sync(options)
+  expect(result.namingPolicy).toBe('source')
+  expect(result.namingManifest).toBeUndefined()
+  expect(result.files).toContain(join(cwd, custom.namingManifest))
+  const saved = JSON.parse(await readFile(join(cwd, custom.namingManifest), 'utf8'))
+  expect(Object.keys(saved.sources)).toEqual([JSON.stringify([fileKey, 'shared'])])
+  expect((await sync(options)).namingManifest).toBeUndefined()
 })

@@ -152,8 +152,8 @@ export async function loadFigmaSource(
   const policy = source.naming?.duplicates ?? 'error'
   const namespace = source.naming?.namespace ?? ''
   const namingSourceKey = figmaNamingSourceKey(fileKey, namespace)
-  const previous = options.namingManifest?.sources[namingSourceKey]
   const preserveNames = preservesFigmaNames(source)
+  const previous = preserveNames ? options.namingManifest?.sources[namingSourceKey] : undefined
   const allocation = allocateFigmaNames(namingCandidates, {
     duplicates: policy,
     preserveNames,
@@ -253,6 +253,7 @@ export async function loadFigmaSource(
     fileVersion: document.version,
     lastModified: document.lastModified,
     policy,
+    preserveNames,
     mappings,
     changes: {
       added: [...newNames].filter(name => !oldNames.has(name)).sort(),
