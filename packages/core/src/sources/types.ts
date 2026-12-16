@@ -3,9 +3,47 @@ import type { FigmaImportNodeFilter } from '@iconify/tools/lib/import/figma/type
 import type { SyncIssue } from '../errors'
 import type { FigmaNameEntry } from '../figma-naming'
 import type { FigmaNamingPlan } from '../figma-naming-plan'
-import type { FigmaNamingOptions } from '../naming'
+import type { FigmaIconNodeType, FigmaNameTransform, FigmaNamingNode, FigmaNamingOptions } from '../naming'
 
-export type FigmaColorMode = 'monochrome' | 'original'
+export type FigmaRegionColor = string | false
+export type { FigmaIconNodeType } from '../naming'
+export type FigmaNodeFilter = (node: FigmaNamingNode, name: string) => boolean
+
+export interface FigmaRegionOutputConfig {
+  /** Directory that receives `<prefix>.json`. */
+  dir: string
+  /** Iconify collection prefix and generated JSON filename. */
+  prefix: string
+}
+
+export interface FigmaRegionConfig {
+  color?: FigmaRegionColor
+  namePrefix?: string
+  skipPrefix?: string[]
+  nodeTypes?: FigmaIconNodeType[]
+  filter?: FigmaNodeFilter
+  transform?: FigmaNameTransform
+  validate?: {
+    width?: number
+    height?: number
+    name?: string | RegExp
+  }
+  output: FigmaRegionOutputConfig
+}
+
+export interface ResolvedFigmaRegionConfig extends Omit<FigmaRegionConfig, 'color' | 'output' | 'validate' | 'namePrefix' | 'skipPrefix'> {
+  id: string
+  color: FigmaRegionColor
+  namePrefix: string
+  skipPrefix: string[]
+  output: FigmaRegionOutputConfig & { file: string }
+  validate: {
+    width?: number
+    height?: number
+    name: RegExp
+    skipPrefix: string[]
+  }
+}
 
 export interface FigmaSourceConfig {
   type: 'figma'
@@ -14,8 +52,10 @@ export interface FigmaSourceConfig {
   depth?: number
   ids?: string[]
   token?: string
-  /** Classify icons by a matching ancestor ID. Each eligible icon must match exactly one region. */
-  colorRegions?: Record<string, FigmaColorMode>
+  /** Apply independent import, processing, validation and JSON output rules by ancestor node ID. */
+  regions?: Record<string, FigmaRegionConfig>
+  nodeTypes?: FigmaIconNodeType[]
+  filter?: FigmaNodeFilter
   iconNameForNode?: FigmaImportNodeFilter
   naming?: FigmaNamingOptions
 }
@@ -73,7 +113,9 @@ export interface ResolvedFigmaSourceConfig {
   depth: number
   ids?: string[]
   token?: string
-  colorRegions?: Record<string, FigmaColorMode>
+  regions?: Record<string, ResolvedFigmaRegionConfig>
+  nodeTypes?: FigmaIconNodeType[]
+  filter?: FigmaNodeFilter
   iconNameForNode?: FigmaImportNodeFilter
   naming?: FigmaNamingOptions
 }
@@ -128,8 +170,8 @@ export interface LoadedSource {
   issues?: SyncIssue[]
   type: SourceConfig['type']
   iconSet?: IconSet
-  /** Coordinates of the last successfully imported icon for each final name. */
-  iconOrigins?: Map<string, { fileKey: string, nodeId: string, colorMode?: FigmaColorMode }>
+  /** Coordinates and region ownership of the last successfully imported icon for each final name. */
+  iconOrigins?: Map<string, { fileKey: string, nodeId: string, regionId?: string }>
   notModified: boolean
   fileKey?: string
   fileVersion?: string

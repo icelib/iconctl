@@ -14,8 +14,8 @@ interface ArtifactProof {
 }
 
 export interface OutputProof {
-  // Includes output semantics: v4 regenerates types accepted in declaration files.
-  version: 4
+  // Includes output semantics, including independent Figma region JSON files.
+  version: 5
   artifacts: ArtifactProof[]
 }
 
@@ -108,7 +108,7 @@ export async function captureOutputProof(
       sha256: await fingerprint(options.stagedPath?.(file.path) ?? file.path, file.optional === true, options.signal),
     })
   }
-  return { version: 4, artifacts }
+  return { version: 5, artifacts }
 }
 
 export async function matchesOutputProof(
@@ -120,7 +120,7 @@ export async function matchesOutputProof(
 ): Promise<boolean> {
   await checkpoint(signal)
   try {
-    if (!proof || typeof proof !== 'object' || !('version' in proof) || proof.version !== 4
+    if (!proof || typeof proof !== 'object' || !('version' in proof) || proof.version !== 5
       || !('artifacts' in proof) || !Array.isArray(proof.artifacts)) {
       return false
     }

@@ -28,6 +28,7 @@ export async function runPreflight(options: PreflightCommandOptions, context: Co
       naming: result.naming,
       issues: result.issues,
       publicNames: result.publicNames,
+      regions: result.regions,
       outputFiles: result.files,
     }, null, 2)}\n`)
   }
@@ -43,10 +44,8 @@ export async function runPreflight(options: PreflightCommandOptions, context: Co
     for (const plan of result.naming) {
       const changes = plan.changes
       consola.info(`source ${plan.sourceIndex} (${plan.fileKey}): ${changes.added.length} added, ${changes.removed.length} removed, ${changes.renamed.length} renamed, ${changes.disambiguated.length} disambiguated`)
-      const monochrome = plan.mappings.filter(mapping => mapping.colorMode === 'monochrome').length
-      const original = plan.mappings.filter(mapping => mapping.colorMode === 'original').length
-      if (monochrome || original) {
-        consola.info(`Color regions: ${monochrome} monochrome, ${original} original`)
+      for (const region of result.regions.filter(region => region.sourceIndex === plan.sourceIndex)) {
+        consola.info(`region ${region.regionId}: ${region.count} icon${region.count === 1 ? '' : 's'}, collection ${region.prefix}, output ${region.outputFile}`)
       }
       for (const change of changes.renamed) {
         consola.info(`renamed: ${change.from} → ${change.to} (${change.nodeId})`)

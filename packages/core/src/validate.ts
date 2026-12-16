@@ -1,6 +1,7 @@
 import type { IconSet } from '@iconify/tools'
 import type { ResolvedIconctlConfig } from './config'
 import type { ProgressReporter } from './progress'
+import type { ResolvedFigmaRegionConfig } from './sources/types'
 import { checkpoint } from './abort'
 
 export interface ValidationIssue {
@@ -14,10 +15,9 @@ export interface ValidationResult {
 
 type ValidationOptions = Pick<ResolvedIconctlConfig, 'validate'>
 
-function validator(iconSet: IconSet, config: ValidationOptions) {
+function validator(iconSet: IconSet, config: ValidationOptions, rules?: ReadonlyMap<string, ResolvedFigmaRegionConfig>) {
   const issues: ValidationIssue[] = []
   const names = new Set<string>()
-  const namePattern = new RegExp(config.validate.name.source, config.validate.name.flags)
 
   const validate = (name: string, type: string) => {
     if (type !== 'icon') {
@@ -29,11 +29,12 @@ function validator(iconSet: IconSet, config: ValidationOptions) {
     }
     names.add(name)
 
-    namePattern.lastIndex = 0
+    const rule = rules?.get(name)?.validate ?? config.validate
+    const namePattern = new RegExp(rule.name.source, rule.name.flags)
     if (!namePattern.test(name)) {
       issues.push({
         name,
-        message: `Icon name "${name}" does not match ${config.validate.name}`,
+        message: `Icon name "${name}" does not match ${rule.name}`,
       })
     }
 
@@ -44,16 +45,16 @@ function validator(iconSet: IconSet, config: ValidationOptions) {
     }
 
     const { width, height } = svg.viewBox
-    if (config.validate.width != null && width !== config.validate.width) {
+    if (rule.width != null && width !== rule.width) {
       issues.push({
         name,
-        message: `Icon "${name}" width is ${width}, expected ${config.validate.width}`,
+        message: `Icon "${name}" width is ${width}, expected ${rule.width}`,
       })
     }
-    if (config.validate.height != null && height !== config.validate.height) {
+    if (rule.height != null && height !== rule.height) {
       issues.push({
         name,
-        message: `Icon "${name}" height is ${height}, expected ${config.validate.height}`,
+        message: `Icon "${name}" height is ${height}, expected ${rule.height}`,
       })
     }
   }
@@ -70,8 +71,8 @@ export function validateIconSet(iconSet: IconSet, config: ValidationOptions): Va
   return { issues }
 }
 
-export async function validateIconSetAsync(iconSet: IconSet, config: ValidationOptions, signal?: AbortSignal, report?: ProgressReporter): Promise<ValidationResult> {
-  const { issues, validate } = validator(iconSet, config)
+export async function validateIconSetAsync(iconSet: IconSet, config: ValidationOptions, signal?: AbortSignal, report?: ProgressReporter, rules?: ReadonlyMap<string, ResolvedFigmaRegionConfig>): Promise<ValidationResult> {
+  const { issues, validate } = validator(iconSet, config, rules)
   const total = iconSet.list(['icon']).length
   let completed = 0
   report?.({ stage: 'validate', completed, total })

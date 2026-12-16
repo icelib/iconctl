@@ -45,7 +45,11 @@ export { parseIconfontSymbolJs, symbolToSvg } from './sources/iconfont-symbol'
 export { parseMastergoRef } from './sources/mastergo'
 export {
   type DirectorySourceConfig,
-  type FigmaColorMode,
+  type FigmaIconNodeType,
+  type FigmaNodeFilter,
+  type FigmaRegionColor,
+  type FigmaRegionConfig,
+  type FigmaRegionOutputConfig,
   type FigmaSourceConfig,
   type IconfontSourceConfig,
   type IconifySourceConfig,

@@ -93,6 +93,32 @@ describe('Figma naming preflight through the real CLI pipeline', () => {
     }
   })
 
+  it('reports regional names, assigned nodes and output paths without writing regional files', async () => {
+    await writeFile(join(cwd, 'iconctl.config.mjs'), `export default {
+      prefix: 'all',
+      sources: [{
+        type: 'figma', file: 'AbCdEfGhIjKlMnOpQrStUv', token: 'pat',
+        regions: {
+          '0:1': {
+            filter: node => node.id === '1:2',
+            namePrefix: 'Art',
+            transform: name => name + '-filled',
+            output: { dir: 'dist', prefix: 'brand' },
+          },
+        },
+      }],
+    }`)
+    await runCli(['node', 'iconctl', 'preflight', '--json'])
+    const report = JSON.parse(output)
+    expect(process.exitCode).toBe(0)
+    expect(report.complete).toBe(true)
+    expect(report.naming[0].mappings).toMatchObject([{ nodeId: '1:2', name: 'art-bell-filled', regionId: '0:1' }])
+    expect(report.regions).toEqual([{ sourceIndex: 0, fileKey: 'AbCdEfGhIjKlMnOpQrStUv', regionId: '0:1', count: 1, prefix: 'brand', outputFile: join(process.cwd(), 'dist/brand.json') }])
+    expect(report.outputFiles).toEqual([])
+    expect(requests).toEqual(['/v1/files/AbCdEfGhIjKlMnOpQrStUv'])
+    await expect(readFile(join(cwd, 'dist/brand.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('skips local sources and never claims reliable public-name deletions for a mixed config', async () => {
     await configure('suffix-node-id', true)
     await runCli(['node', 'iconctl', 'preflight', '--json'])

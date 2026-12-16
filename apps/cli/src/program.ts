@@ -126,7 +126,7 @@ export async function runCli(argv: string[] = process.argv) {
     .action(action((provider: string, operation: string, options) => runFigmaAuth(provider, operation, options, context)))
 
   cli
-    .command('preflight', 'Check Figma icon names, color regions and public API changes without fetching SVGs or writing outputs')
+    .command('preflight', 'Check Figma icon names, region assignments and public API changes without fetching SVGs or writing outputs')
     .action(action((options: PreflightCommandOptions) => runPreflight(options, context)))
 
   cli

@@ -8,6 +8,7 @@ import type { ProgressReporter, SyncProgressHandler } from './progress'
 import type { RequestOptions } from './request-options'
 import type { FigmaSourceLoadOptions } from './sources/figma'
 import type { IconOrigin } from './sources/load'
+import type { LoadedSource } from './sources/types'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import process from 'node:process'
@@ -23,6 +24,7 @@ import { OutputTransaction, validateOutputTargets } from './output-transaction'
 import { renderPreviewHtml } from './preview'
 import { processIconSetAsync } from './process'
 import { createProgressReporter } from './progress'
+import { buildRegionOutputs, regionRules } from './region-outputs'
 import { resolveRequestOptions } from './request-options'
 import { loadSources, mergeLoadedSources } from './sources/load'
 import { validateIconSetAsync } from './validate'
@@ -124,9 +126,14 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   const sourceIssues: SyncIssue[] = []
   const sourceSummaries: SyncResult['sources'] = []
   const naming: FigmaNamingPlan[] = []
+  let loadedSources: LoadedSource[] = []
 
   if (!iconSet) {
-    const completedOutputs = previous
+    // A callback may depend on captured values that its source text cannot fingerprint.
+    const dynamicRegions = config.sources.some(source => source.type === 'figma' && source.regions
+      && (source.iconNameForNode || source.filter || source.naming?.transform
+        || Object.values(source.regions).some(region => region.filter || region.transform)))
+    const completedOutputs = !dynamicRegions && previous
       && previousMeta?.validationVersion === validationVersion
       && previousMeta?.outputDigest === createHash('sha256').update(JSON.stringify(previous)).digest('hex')
       && previousMeta?.configDigest === configDigest
@@ -149,6 +156,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
         : {}),
       ...(options.offline ? { offline: true } : {}),
     })
+    loadedSources = loaded
 
     await checkpoint(options.signal)
     sourceIssues.push(...loaded.flatMap((item, sourceIndex) => item.issues ?? item.failures?.map(failure => ({
@@ -234,14 +242,17 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   }
 
   const reportIcon: ProgressReporter = event => report({ ...event, ...(event.name ? origins.get(event.name) : {}) })
-  const processed = await processIconSetAsync(iconSet, config, options.signal, reportIcon, origins)
-  const validation = await validateIconSetAsync(iconSet, config, options.signal, reportIcon)
+  const rules = regionRules(config, origins)
+  const processed = await processIconSetAsync(iconSet, config, options.signal, reportIcon, rules)
+  const validation = await validateIconSetAsync(iconSet, config, options.signal, reportIcon, rules)
+  const regional = await buildRegionOutputs(config, loadedSources, iconSet, origins, options.signal)
   const issues: SyncIssue[] = [
     ...sourceIssues,
     ...processed.issues.map(issue => ({ ...issue, ...origins.get(issue.name) })),
     ...validation.issues.map(issue => ({ ...issue, stage: 'validation' as const, ...origins.get(issue.name) })),
+    ...regional.issues,
   ]
-  const failed = [...new Set([...sourceIssues.filter(issue => issue.severity !== 'warning').map(issue => issue.name), ...processed.failed])].sort()
+  const failed = [...new Set(issues.filter(issue => issue.stage !== 'validation' && issue.severity !== 'warning').map(issue => issue.name))].sort()
   const complete = issues.every(issue => issue.severity === 'warning')
   if (!complete && !options.continueOnError) {
     throw new IconctlSyncError(issues, 'Icon processing or validation failed')
@@ -265,7 +276,8 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
     const transaction = await OutputTransaction.create([...targets, ...extraTargets], options.signal)
     try {
       const staged = stagedConfig(config, cwd, transaction)
-      await generateOutputs(iconSet, staged, { cwd, ...cancellation, ...(manifest ? { reservedFiles: [transaction.path(manifestFile)] } : {}) })
+      const regionOutputs = new Map([...regional.outputs].map(([file, set]) => [transaction.path(resolve(cwd, file)), set]))
+      await generateOutputs(iconSet, staged, { cwd, ...cancellation, ...(manifest ? { reservedFiles: [transaction.path(manifestFile)] } : {}), regionOutputs })
       // Package cleanup may encompass the changelog. Seed it from the live
       // output before appending a complete diff (or preserving a partial run).
       if (changelog) {
@@ -281,6 +293,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
         }
       }
       files.push(resolve(cwd, config.output.json))
+      files.push(...[...regional.outputs.keys()].map(file => resolve(cwd, file)))
       if (config.output.svg) {
         files.push(resolve(cwd, config.output.svg))
       }
@@ -354,7 +367,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   }
   else {
     await validateOutputTargets([...outputTargets(config, cwd), ...extraTargets], options.signal)
-    await generateOutputs(iconSet, config, { cwd, dryRun: true, ...cancellation, ...(manifest ? { reservedFiles: [manifestFile] } : {}) })
+    await generateOutputs(iconSet, config, { cwd, dryRun: true, ...cancellation, ...(manifest ? { reservedFiles: [manifestFile] } : {}), regionOutputs: regional.outputs })
   }
 
   const result: SyncResult = {

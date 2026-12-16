@@ -10,6 +10,7 @@ export interface SyncProgressEvent {
   readonly sourceIndex?: number
   readonly name?: string
   readonly nodeId?: string
+  readonly regionId?: string
   readonly fileKey?: string
   /** Only present on the final event; false for continueOnError partial results. */
   readonly complete?: boolean
