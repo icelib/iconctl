@@ -25,6 +25,7 @@ export interface FigmaNamingPreflightResult {
   naming: FigmaNamingPlan[]
   issues: SyncIssue[]
   publicNames: { added: string[], removed: string[], deletionsReliable: boolean }
+  regions: { sourceIndex: number, fileKey: string, regionId: string, count: number, prefix: string, outputFile: string }[]
   files: string[]
 }
 
@@ -61,13 +62,31 @@ export async function preflightFigmaNaming(options: FigmaNamingPreflightOptions)
         fileKey: plan.fileKey,
       })
     }
+    const source = options.config.sources[plan.sourceIndex]
     for (const mapping of plan.mappings) {
       if (mapping.name === undefined) {
         continue
       }
-      const pattern = new RegExp(options.config.validate.name.source, options.config.validate.name.flags)
+      const region = source?.type === 'figma' && mapping.regionId ? source.regions?.[mapping.regionId] : undefined
+      const validation = region?.validate ?? options.config.validate
+      const pattern = new RegExp(validation.name.source, validation.name.flags)
       if (!pattern.test(mapping.name)) {
-        issues.push({ name: mapping.name, message: 'Icon name does not match the configured validation pattern.', stage: 'validation', code: 'FIGMA_NAME_INVALID', severity: 'error', sourceType: 'figma', sourceIndex: plan.sourceIndex, fileKey: plan.fileKey, nodeId: mapping.nodeId, originalName: mapping.originalName, normalizedName: mapping.baseName, parentPath: mapping.parentPath, figmaUrl: mapping.figmaUrl })
+        issues.push({
+          name: mapping.name,
+          message: 'Icon name does not match the configured validation pattern.',
+          stage: 'validation',
+          code: 'FIGMA_NAME_INVALID',
+          severity: 'error',
+          sourceType: 'figma',
+          sourceIndex: plan.sourceIndex,
+          fileKey: plan.fileKey,
+          nodeId: mapping.nodeId,
+          ...(mapping.regionId ? { regionId: mapping.regionId } : {}),
+          originalName: mapping.originalName,
+          normalizedName: mapping.baseName,
+          parentPath: mapping.parentPath,
+          figmaUrl: mapping.figmaUrl,
+        })
       }
     }
   }
@@ -76,11 +95,32 @@ export async function preflightFigmaNaming(options: FigmaNamingPreflightOptions)
   const previous = await readPreviousIconJson(resolve(cwd, options.config.output.json))
   const previousNames = new Set([...Object.keys(previous?.icons ?? {}), ...Object.keys(previous?.aliases ?? {})])
   const currentNames = new Set(naming.flatMap(plan => plan.mappings.flatMap(mapping => mapping.name === undefined ? [] : [mapping.name])))
+  const regions = naming.flatMap((plan) => {
+    const source = options.config.sources[plan.sourceIndex]
+    if (source?.type !== 'figma') {
+      return []
+    }
+    const counts = new Map<string, number>()
+    for (const { regionId } of plan.mappings) {
+      if (regionId) {
+        counts.set(regionId, (counts.get(regionId) ?? 0) + 1)
+      }
+    }
+    return Object.values(source.regions ?? {}).map(region => ({
+      sourceIndex: plan.sourceIndex,
+      fileKey: plan.fileKey,
+      regionId: region.id,
+      count: counts.get(region.id) ?? 0,
+      prefix: region.output.prefix,
+      outputFile: resolve(cwd, region.output.file),
+    }))
+  })
   throwIfAborted(options.signal)
   return {
     complete,
     naming,
     issues,
+    regions,
     publicNames: {
       added: [...currentNames].filter(name => !previousNames.has(name)).sort(),
       removed: deletionsReliable ? [...previousNames].filter(name => !currentNames.has(name)).sort() : [],

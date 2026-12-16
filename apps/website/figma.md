@@ -67,28 +67,58 @@ The first allocation cannot infer existing node ownership from `icons.json`. Rev
 
 For simple custom naming, use `naming.transform(name, node)`: it runs after the default node and draft filtering, may return `null` to skip a node, and its result is normalized before duplicate handling. This keeps the default filtering without copying it into a hook. The existing `iconNameForNode` remains a full override and may use the duplicate policy, but cannot be combined with `naming.transform`.
 
-## Color
+## Region rules
 
-By default, fills and strokes follow `currentColor`. To mix themeable icons and fixed palettes in one source, put two sections or frames under a common section. In this example, `10:1` is the common section. Replace all three IDs with those from your file and set `depth` high enough to reach the components.
+To manage two icon sets in one file, put two frames inside one section. Replace `10:1` with the section ID and `10:2` and `10:3` with the frame IDs. Set `depth` high enough to reach the icons. The first frame inherits 24 × 24 and `currentColor`. The second accepts 32 × 32 artwork and preserves fills, strokes, gradients and opacity.
 
 ```ts
-{
-  type: 'figma',
-  file: 'https://www.figma.com/design/<fileKey>/Icons',
-  ids: ['10:1'],
-  depth: 8,
-  colorRegions: {
-    '10:2': 'monochrome',
-    '10:3': 'original',
-  },
-}
+import { defineConfig } from 'iconctl'
+
+export default defineConfig({
+  prefix: 'all',
+  color: 'currentColor',
+  validate: { width: 24, height: 24, skipPrefix: ['_', '.'] },
+  output: { json: 'dist/icons.json' },
+  sources: [{
+    type: 'figma',
+    file: 'https://www.figma.com/design/<fileKey>/Icons',
+    ids: ['10:1'],
+    depth: 8,
+    nodeTypes: ['COMPONENT'],
+    naming: { duplicates: 'suffix-node-id' },
+    regions: {
+      '10:2': {
+        output: { dir: 'dist/ui', prefix: 'ui' },
+      },
+      '10:3': {
+        color: false,
+        namePrefix: 'brand',
+        skipPrefix: ['_', '.', 'WIP'],
+        nodeTypes: ['COMPONENT', 'INSTANCE'],
+        filter: node => !node.name.endsWith(' Draft'),
+        transform: name => name.replace(/^logo-/, ''),
+        validate: { name: /^brand-/, width: 32, height: 32 },
+        output: { dir: 'dist/art', prefix: 'logos' },
+      },
+    },
+  }],
+})
 ```
 
-`monochrome` uses `currentColor`. `original` preserves fixed colors, gradients and opacity, even for a single brand color. The global `color: false` preserves all palettes and a custom color string such as `'#2563eb'` overrides both modes.
+Sync writes the merged collection to `dist/icons.json` and independent collections to `dist/ui/ui.json` and `dist/art/logos.json`. Each region requires `output.dir` and `output.prefix`. The latter sets the collection prefix and filename. A later source can replace an icon in the merged collection while the region keeps its own icon. All files commit together.
 
-Each eligible icon must have exactly one configured ancestor. A configured frame acts as a container. Other frames still follow the usual icon discovery rules. Rename a section freely, move an icon to change its mode, and update the ID if you recreate a section.
+### How rules apply
 
-Run `iconctl preflight` for counts or inspect `naming[].mappings[].colorMode` in `iconctl preflight --json` and `iconctl sync --dry-run --json`. Missing or overlapping assignments produce `FIGMA_COLOR_REGION_MISSING` or `FIGMA_COLOR_REGION_CONFLICT`. Sync stops before requesting SVGs for that source and leaves existing outputs intact, even with `--continue`.
+- Match ancestors by ID. A configured frame is a container. Every eligible icon must have exactly one configured ancestor. Missing or overlapping assignments raise `FIGMA_REGION_MISSING` or `FIGMA_REGION_CONFLICT` before SVG export for that source, even with `--continue`.
+- Omitted fields inherit root `color`, `validate.name`, `validate.width`, `validate.height`, `validate.skipPrefix`, and source `nodeTypes`, `filter`, `naming.prefix` and `naming.transform`. Arrays replace the entire list. Use `skipPrefix: []` or `namePrefix: ''` to clear an inherited setting. An explicit region color wins even when the root sets a custom color or `false`.
+- By default, visible components and frames qualify. Use `nodeTypes` to opt into instances. After checking the raw layer name against `skipPrefix`, iconctl calls `filter(node, name)` with a normalized name, then `transform(name, node)`. These synchronous callbacks return a boolean and a string or `null`, respectively. Returning `false` or `null` skips the node. Legacy `iconNameForNode` owns naming and filtering and cannot be mixed with these overrides.
+- The normalized result receives `namePrefix` with a hyphen separator. For example, `Logo Bell` becomes `brand-bell`. All regions share the source's `naming.duplicates` and name manifest. With `preserveNames`, moving a node changes its region but can keep its existing public name. Validation applies to the final name and SVG viewBox.
+
+### Migration from colorRegions
+
+Replace each `colorRegions` value with a `regions` rule and output settings. Use `color: 'currentColor'` for `monochrome` and `color: false` for `original`. Omit `color` to inherit the root setting. Consumers of `naming[].mappings[].colorMode` should read `regionId` instead.
+
+Run `iconctl preflight --json` to inspect `regions` counts, paths and node assignments without fetching SVGs. Use `iconctl sync --dry-run --json` for SVG dimensions and output conflicts before writing files.
 
 ## Config
 

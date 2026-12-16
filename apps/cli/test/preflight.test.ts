@@ -44,6 +44,7 @@ describe('Figma naming preflight command', () => {
       complete: true,
       naming: [namingPlan()],
       issues: [],
+      regions: [],
       publicNames: { added: ['bell'], removed: [], deletionsReliable: true },
       files: [],
     })
@@ -60,6 +61,7 @@ describe('Figma naming preflight command', () => {
       complete: true,
       naming: [namingPlan()],
       issues: [],
+      regions: [],
       publicNames: { added: ['bell'], removed: [], deletionsReliable: true },
       outputFiles: [],
     })
@@ -70,18 +72,23 @@ describe('Figma naming preflight command', () => {
     expect(process.exitCode).toBe(0)
   })
 
-  it('summarizes the configured color regions in human output', async () => {
+  it('summarizes the configured regions in human output', async () => {
     const plan = namingPlan()
     const mapping = plan.mappings[0]!
     vi.mocked(preflightFigmaNaming).mockResolvedValue({
       complete: true,
-      naming: [{ ...plan, mappings: [{ ...mapping, colorMode: 'original' }, { ...mapping, nodeId: '1:3', name: 'bell-1-3', colorMode: 'monochrome' }] }],
+      naming: [{ ...plan, mappings: [{ ...mapping, regionId: '2:1' }, { ...mapping, nodeId: '1:3', name: 'bell-1-3', regionId: '2:2' }] }],
       issues: [],
+      regions: [
+        { sourceIndex: 0, fileKey: 'design', regionId: '2:1', count: 1, prefix: 'brand', outputFile: 'out/brand.json' },
+        { sourceIndex: 0, fileKey: 'design', regionId: '2:2', count: 1, prefix: 'ui', outputFile: 'out/ui.json' },
+      ],
       publicNames: { added: [], removed: [], deletionsReliable: true },
       files: [],
     })
     await runCli(['node', 'iconctl', 'preflight'])
-    expect(consola.info).toHaveBeenCalledWith('Color regions: 1 monochrome, 1 original')
+    expect(consola.info).toHaveBeenCalledWith('region 2:1: 1 icon, collection brand, output out/brand.json')
+    expect(consola.info).toHaveBeenCalledWith('region 2:2: 1 icon, collection ui, output out/ui.json')
   })
 
   it('returns an incomplete JSON report and exits nonzero without a second error envelope', async () => {
@@ -89,6 +96,7 @@ describe('Figma naming preflight command', () => {
       complete: false,
       naming: [namingPlan()],
       issues: [{ name: 'bell', message: 'Duplicate icon name', stage: 'import', code: 'FIGMA_DUPLICATE_NAME', severity: 'error' }],
+      regions: [],
       publicNames: { added: [], removed: [], deletionsReliable: false },
       files: [],
     })
@@ -115,6 +123,7 @@ describe('Figma naming preflight command', () => {
         stage: 'import' as const,
         message,
       })),
+      regions: [],
       publicNames: { added: ['bell'], removed: [], deletionsReliable: false },
       files: [],
     })

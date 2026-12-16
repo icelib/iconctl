@@ -39,6 +39,7 @@ export interface SyncIssue extends Omit<IconctlErrorOptions, 'cause'> {
   stage: 'export-url' | 'download' | 'import' | 'process' | 'validation'
   fileKey?: string
   nodeId?: string
+  regionId?: string
   severity?: 'error' | 'warning'
   originalName?: string
   normalizedName?: string
@@ -70,7 +71,7 @@ export function formatSyncIssues(issues: readonly SyncIssue[]): string {
   }
   return entries.map((entry) => {
     if (!Array.isArray(entry)) {
-      return `- ${entry.name}${entry.nodeId ? ` (${entry.nodeId})` : ''} [${entry.stage}]: ${entry.message}`
+      return `- ${entry.name}${entry.nodeId ? ` (${entry.nodeId})` : ''}${entry.regionId ? ` [region ${entry.regionId}]` : ''} [${entry.stage}]: ${entry.message}`
     }
     const first = entry[0]!
     const source = [
@@ -280,7 +281,7 @@ export function serializeIconctlError(error: unknown, options: SerializeIconctlE
           continue
         }
         const safe: SyncIssue = { name: text(name, 256), message: text(message), stage: stage as SyncIssue['stage'] }
-        for (const key of ['sourceType', 'fileKey', 'nodeId', 'code', 'operation', 'originalName', 'normalizedName', 'proposedName', 'collisionGroup'] as const) {
+        for (const key of ['sourceType', 'fileKey', 'nodeId', 'regionId', 'code', 'operation', 'originalName', 'normalizedName', 'proposedName', 'collisionGroup'] as const) {
           const field = dataProperty(issue, key)
           if (typeof field === 'string') {
             safe[key] = text(field, 256)

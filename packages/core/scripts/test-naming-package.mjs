@@ -60,6 +60,9 @@ try {
 const node = { id: '34:1698', name: 'Bell', type: 'COMPONENT', parents: [] }
 if (toIconName('XMLHttpRequest') !== 'xmlhttp-request') throw new Error('Normalization changed')
 if (defaultIconNameForNode(node) !== 'bell') throw new Error('Default naming failed')
+const instance = { ...node, type: 'INSTANCE' }
+if (defaultIconNameForNode(instance) !== null) throw new Error('Instances must be opt-in')
+if (defaultIconNameForNode(instance, { nodeTypes: ['INSTANCE'] }) !== 'bell') throw new Error('Instance naming failed')
 if (!shouldSkipName('_hidden')) throw new Error('Default filtering failed')
 `
   await writeFile(join(consumer, 'consumer.mjs'), `import { toIconName, defaultIconNameForNode, shouldSkipName } from '@iconctl/core/naming'\n${assertions}`)
@@ -74,7 +77,7 @@ const parent: FigmaNamingParentNode = { id: '1:1', name: 'Icons', type: 'CANVAS'
 const node: FigmaNamingNode = { id: '34:1698', name: 'Bell', type: 'COMPONENT', parents: [parent] as const }
 const transform: FigmaNameTransform = (name, current) => current.name ? name : null
 const options: FigmaNamingOptions = { duplicates: 'suffix-node-id', preserveNames: true, namespace: 'system', transform }
-const filters: IconNameOptions = { skipPrefix: ['_'] }
+const filters: IconNameOptions = { skipPrefix: ['_'], nodeTypes: ['INSTANCE', 'COMPONENT'] }
 const name: string | null = defaultIconNameForNode(node, filters)
 const normalized: string = toIconName('HTTPServer')
 const skipped: boolean = shouldSkipName('_hidden')

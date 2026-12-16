@@ -47,6 +47,13 @@ export function managedOutputFiles(config: ResolvedIconctlConfig, json: IconifyJ
   }
   const { output } = config
   add(output.json)
+  for (const source of config.sources) {
+    if (source.type === 'figma') {
+      for (const region of Object.values(source.regions ?? {})) {
+        add(region.output.file)
+      }
+    }
+  }
   if (output.svg) {
     add(join(output.svg, svgManifest))
     for (const name of svgOutputNames(new IconSetClass(json))) {
@@ -173,6 +180,9 @@ export function outputTargets(config: ResolvedIconctlConfig, cwd: string): { pat
   const output = config.output
   return [
     { path: resolvePath(cwd, output.json) },
+    ...config.sources.flatMap(source => source.type === 'figma'
+      ? Object.values(source.regions ?? {}).map(region => ({ path: resolvePath(cwd, region.output.file) }))
+      : []),
     ...(output.svg ? [{ path: resolvePath(cwd, output.svg), directory: true }] : []),
     ...(output.sprite ? [{ path: resolvePath(cwd, output.sprite) }] : []),
     ...(output.jsonPackage ? [{ path: resolvePath(cwd, output.jsonPackage.dir), directory: true }] : []),
@@ -183,7 +193,7 @@ export function outputTargets(config: ResolvedIconctlConfig, cwd: string): { pat
 export async function generateOutputs(
   iconSet: IconSet,
   config: ResolvedIconctlConfig,
-  options: { cwd: string, dryRun?: boolean, signal?: AbortSignal, reservedFiles?: readonly string[] } = { cwd: process.cwd() },
+  options: { cwd: string, dryRun?: boolean, signal?: AbortSignal, reservedFiles?: readonly string[], regionOutputs?: ReadonlyMap<string, IconSet> } = { cwd: process.cwd() },
 ): Promise<ExportResult> {
   const files: string[] = []
   const json = iconSet.export()
@@ -213,6 +223,24 @@ export async function generateOutputs(
   if (config.output.jsonPackage) {
     for (const name of jsonPackageFiles) {
       generatedFiles.add(resolvePath(resolve(config.output.jsonPackage.dir), name))
+    }
+  }
+  const regionalJsonFiles = new Map<string, IconSet>()
+  for (const source of config.sources) {
+    if (source.type !== 'figma') {
+      continue
+    }
+    for (const region of Object.values(source.regions ?? {})) {
+      const target = resolve(region.output.file)
+      if ([...generatedFiles].some(file => file === target || file.startsWith(`${target}/`) || target.startsWith(`${file}/`))) {
+        throw new IconctlError(`Conflicting output targets: generated file and ${target}`)
+      }
+      const set = options.regionOutputs?.get(region.output.file)
+      if (!set) {
+        throw new IconctlError('Figma regions require source data. Use sync instead of exporting a premerged iconSet.')
+      }
+      regionalJsonFiles.set(target, set)
+      generatedFiles.add(target)
     }
   }
   for (const file of options.reservedFiles ?? []) {
@@ -286,6 +314,13 @@ export async function generateOutputs(
     await writeJSONFile(jsonFile, json)
     files.push(jsonFile)
 
+    for (const [target, regionalSet] of regionalJsonFiles) {
+      await checkpoint(options.signal)
+      await mkdir(dirname(target), { recursive: true })
+      await writeJSONFile(target, regionalSet.export())
+      files.push(target)
+    }
+
     if (config.output.svg) {
       const svgDir = resolve(config.output.svg)
       await mkdir(svgDir, { recursive: true })
@@ -333,7 +368,7 @@ export async function generateOutputs(
     }
   }
 
-  const order = [config.output.json, config.output.svg, config.output.sprite, config.output.jsonPackage?.dir, config.output.types]
+  const order = [config.output.json, ...regionalJsonFiles.keys(), config.output.svg, config.output.sprite, config.output.jsonPackage?.dir, config.output.types]
     .flatMap(file => file ? [resolve(file)] : [])
   files.sort((a, b) => order.indexOf(a) - order.indexOf(b))
   return { files, json }
@@ -344,6 +379,15 @@ export function stagedConfig(config: ResolvedIconctlConfig, cwd: string, transac
   const output = config.output
   return {
     ...config,
+    sources: config.sources.map(source => source.type === 'figma' && source.regions
+      ? {
+          ...source,
+          regions: Object.fromEntries(Object.entries(source.regions).map(([id, region]) => [id, {
+            ...region,
+            output: { ...region.output, file: path(region.output.file) },
+          }])),
+        }
+      : source),
     output: {
       json: path(output.json),
       ...(output.svg ? { svg: path(output.svg) } : {}),

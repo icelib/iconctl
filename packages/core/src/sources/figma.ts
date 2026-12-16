@@ -2,9 +2,10 @@ import type { FigmaAPIImagesResponse, FigmaDocument } from '@iconify/tools/lib/i
 import type { SyncIssue } from '../errors'
 import type { FigmaNamingManifest, FigmaNamingPlan } from '../figma-naming-plan'
 import type { FigmaAuth } from '../figma/auth'
+import type { FigmaNamingNode } from '../naming'
 import type { ProgressReporter } from '../progress'
 import type { RequestOptions } from '../request-options'
-import type { FigmaColorMode, LoadedSource, ResolvedFigmaSourceConfig } from './types'
+import type { LoadedSource, ResolvedFigmaRegionConfig, ResolvedFigmaSourceConfig } from './types'
 import { blankIconSet, cleanupSVG, SVG } from '@iconify/tools'
 import { getFigmaIconNodes } from '@iconify/tools/lib/import/figma/nodes'
 import { resolve } from 'pathe'
@@ -46,6 +47,38 @@ export interface FigmaSourceLoadOptions extends RequestOptions {
   namingOnly?: boolean
 }
 
+function candidateName(node: FigmaNamingNode, source: ResolvedFigmaSourceConfig, skipPrefix: string[], region?: ResolvedFigmaRegionConfig) {
+  const nodeTypes = region?.nodeTypes ?? source.nodeTypes
+  const baseName = defaultIconNameForNode(node, {
+    skipPrefix: region?.skipPrefix ?? skipPrefix,
+    ...(nodeTypes ? { nodeTypes } : {}),
+  })
+  if (baseName === null) {
+    return null
+  }
+  const filter = region?.filter ?? source.filter
+  if (filter) {
+    const accepted = filter(node, baseName)
+    if (typeof accepted !== 'boolean') {
+      throw new IconctlError('Figma filter must return a boolean synchronously.', { code: 'FIGMA_FILTER_INVALID' })
+    }
+    if (!accepted) {
+      return null
+    }
+  }
+  const transform = region?.transform ?? source.naming?.transform
+  const transformed = transform ? transform(baseName, node) : baseName
+  if (transformed === null) {
+    return null
+  }
+  if (typeof transformed !== 'string') {
+    throw new IconctlError('Figma naming.transform must return a string or null.', { code: 'FIGMA_NAMING_TRANSFORM_INVALID' })
+  }
+  const name = toIconName(transformed)
+  const prefix = region?.namePrefix ?? source.naming?.prefix
+  return name && prefix ? toIconName(`${prefix}-${name}`) : name || null
+}
+
 export async function loadFigmaSource(
   source: ResolvedFigmaSourceConfig,
   options: FigmaSourceLoadOptions,
@@ -79,36 +112,38 @@ export async function loadFigmaSource(
   }
   report({ stage: 'document', completed: 1, total: 1 })
   throwIfAborted(options.signal)
-  const { colorRegions } = source
+  const { regions } = source
   const parentPaths = new Map<string, string[]>()
   const regionIds = new Map<string, string[]>()
   const nodes = getFigmaIconNodes(document, {
     iconNameForNode: (node, result, document) => {
       // A configured frame is a container. Let discovery descend into it.
-      if (colorRegions && node.type === 'FRAME' && Object.hasOwn(colorRegions, node.id)) {
+      if (regions && node.type === 'FRAME' && Object.hasOwn(regions, node.id)) {
         return null
       }
       parentPaths.set(node.id, node.parents.map(parent => parent.name))
-      if (colorRegions) {
-        regionIds.set(node.id, node.parents.filter(parent => Object.hasOwn(colorRegions, parent.id)).map(parent => parent.id))
+      const matchingRegions = regions
+        ? node.parents.filter(parent => Object.hasOwn(regions, parent.id)).map(parent => parent.id)
+        : []
+      if (regions) {
+        regionIds.set(node.id, matchingRegions)
       }
-      // The legacy callback remains a complete override, including filtering
-      // and exact custom keywords. The new transform composes with defaults.
+
       if (source.iconNameForNode) {
         return source.iconNameForNode(node, result, document)
       }
-      const baseName = defaultIconNameForNode(node, { skipPrefix: options.skipPrefix })
-      if (baseName === null || !source.naming?.transform) {
-        return baseName
+      if (!matchingRegions.length) {
+        return candidateName(node, source, options.skipPrefix)
       }
-      const transformed = source.naming.transform(baseName, node)
-      if (transformed === null) {
-        return null
+      // A node eligible under any matching rule must still have exactly one
+      // configured ancestor. Source defaults cannot hide an ambiguous match.
+      for (const id of matchingRegions) {
+        const name = candidateName(node, source, options.skipPrefix, regions![id])
+        if (name) {
+          return name
+        }
       }
-      if (typeof transformed !== 'string') {
-        throw new IconctlError('Figma naming.transform must return a string or null.', { code: 'FIGMA_NAMING_TRANSFORM_INVALID' })
-      }
-      return toIconName(transformed) || null
+      return null
     },
     ...(source.pages ? { pages: source.pages } : {}),
   })
@@ -128,12 +163,12 @@ export async function loadFigmaSource(
     ? allocateFigmaNames(namingCandidates, { duplicates: 'suffix-node-id', preserveNames, ...(previous ? { previous: previous.entries } : {}) }).names
     : allocation.names
   const figmaUrl = (nodeId: string) => `https://www.figma.com/design/${fileKey}?node-id=${encodeURIComponent(nodeId)}`
-  const colorModes = new Map<string, FigmaColorMode>()
-  if (colorRegions) {
+  const assignedRegions = new Map<string, string>()
+  if (regions) {
     for (const candidate of namingCandidates) {
-      const regions = regionIds.get(candidate.nodeId) ?? []
-      if (regions.length === 1) {
-        colorModes.set(candidate.nodeId, colorRegions[regions[0]!]!)
+      const matching = regionIds.get(candidate.nodeId) ?? []
+      if (matching.length === 1) {
+        assignedRegions.set(candidate.nodeId, matching[0]!)
         continue
       }
       issues.push({
@@ -143,20 +178,22 @@ export async function loadFigmaSource(
         sourceType: 'figma',
         ...(options.sourceIndex === undefined ? {} : { sourceIndex: options.sourceIndex }),
         stage: 'import',
-        code: regions.length ? 'FIGMA_COLOR_REGION_CONFLICT' : 'FIGMA_COLOR_REGION_MISSING',
+        code: matching.length ? 'FIGMA_REGION_CONFLICT' : 'FIGMA_REGION_MISSING',
         severity: 'error',
         originalName: candidate.originalName,
         parentPath: candidate.parentPath,
         figmaUrl: figmaUrl(candidate.nodeId),
-        message: regions.length
-          ? `Multiple Figma color regions match: ${regions.join(', ')}.`
-          : `Move the icon into one Figma color region: ${Object.keys(colorRegions).join(', ')}.`,
+        message: matching.length
+          ? `Multiple Figma regions match: ${matching.join(', ')}.`
+          : `Move the icon into one configured Figma region: ${Object.keys(regions).join(', ')}.`,
       })
     }
   }
+  const regionInfo = (id: string) => assignedRegions.has(id) ? { regionId: assignedRegions.get(id)! } : {}
   for (const group of allocation.collisions) {
     for (const candidate of group.nodes) {
       issues.push({
+        ...regionInfo(candidate.nodeId),
         name: group.baseName,
         nodeId: candidate.nodeId,
         fileKey,
@@ -183,6 +220,7 @@ export async function loadFigmaSource(
     }
     const candidate = namingCandidates.find(candidate => candidate.nodeId === renamed.nodeId)!
     issues.push({
+      ...regionInfo(renamed.nodeId),
       name: renamed.to,
       nodeId: renamed.nodeId,
       fileKey,
@@ -202,7 +240,7 @@ export async function loadFigmaSource(
   const mappings = namingCandidates.map(candidate => ({
     ...candidate,
     figmaUrl: figmaUrl(candidate.nodeId),
-    ...(colorModes.has(candidate.nodeId) ? { colorMode: colorModes.get(candidate.nodeId)! } : {}),
+    ...regionInfo(candidate.nodeId),
     ...(allocation.names[candidate.nodeId] === undefined ? {} : { name: allocation.names[candidate.nodeId] }),
     ...(previous?.entries[candidate.nodeId] ? { previousName: previous.entries[candidate.nodeId]!.name } : {}),
   })).sort((a, b) => a.nodeId.localeCompare(b.nodeId))
@@ -232,11 +270,11 @@ export async function loadFigmaSource(
   if (options.namingOnly) {
     return { type: 'figma', notModified: false, issues, fileKey, fileVersion: document.version, lastModified: document.lastModified, ...naming }
   }
-  if (colorRegions && colorModes.size !== candidates.length) {
-    throw new IconctlSyncError(issues, 'Invalid Figma color region assignment')
+  if (regions && assignedRegions.size !== candidates.length) {
+    throw new IconctlSyncError(issues, 'Invalid Figma region assignment')
   }
   const reportIssue = (icon: typeof candidates[number], stage: SyncIssue['stage'], message: string, error?: unknown) => {
-    const issue: SyncIssue = { name: icon.keyword, nodeId: icon.id, fileKey, sourceType: 'figma', stage, message, ...(options.sourceIndex !== undefined ? { sourceIndex: options.sourceIndex } : {}) }
+    const issue: SyncIssue = { ...regionInfo(icon.id), name: icon.keyword, nodeId: icon.id, fileKey, sourceType: 'figma', stage, message, ...(options.sourceIndex !== undefined ? { sourceIndex: options.sourceIndex } : {}) }
     if (error instanceof IconctlError) {
       for (const key of ['code', 'httpStatus', 'retryable', 'retryAfterMs', 'operation'] as const) {
         if (error[key] !== undefined) {
@@ -279,7 +317,7 @@ export async function loadFigmaSource(
       else {
         reportIssue(nodes.icons[id]!, 'export-url', 'Figma did not return an SVG export URL')
       }
-      report({ stage: 'export-url', name: nodes.icons[id]!.keyword, nodeId: id, completed: ++exported, total: icons.length })
+      report({ stage: 'export-url', name: nodes.icons[id]!.keyword, nodeId: id, ...regionInfo(id), completed: ++exported, total: icons.length })
     }
     if (batch.some(id => !nodes.icons[id]!.url)) {
       await client.invalidateImages(`images/${fileKey}`, parameters)
@@ -303,7 +341,7 @@ export async function loadFigmaSource(
     await checkpoint(options.signal)
     const downloads = await Promise.allSettled(icons.slice(offset, offset + 4).map(async (icon) => {
       if (!icon.url) {
-        report({ stage: 'download', name: icon.keyword, nodeId: icon.id, completed: ++downloaded, total: icons.length })
+        report({ stage: 'download', name: icon.keyword, nodeId: icon.id, ...regionInfo(icon.id), completed: ++downloaded, total: icons.length })
         return
       }
       try {
@@ -313,7 +351,7 @@ export async function loadFigmaSource(
         throwIfAborted(options.signal)
         reportIssue(icon, 'download', error instanceof IconctlError ? error.message : 'Could not download the SVG (request failed or timed out)', error)
       }
-      report({ stage: 'download', name: icon.keyword, nodeId: icon.id, completed: ++downloaded, total: icons.length })
+      report({ stage: 'download', name: icon.keyword, nodeId: icon.id, ...regionInfo(icon.id), completed: ++downloaded, total: icons.length })
     }))
     throwIfAborted(options.signal)
     for (const download of downloads) {
@@ -334,7 +372,8 @@ export async function loadFigmaSource(
         if (!iconSet.fromSVG(icon.keyword, svg)) {
           throw new Error('Invalid SVG')
         }
-        iconOrigins.set(icon.keyword, { fileKey, nodeId: icon.id, ...(colorModes.has(icon.id) ? { colorMode: colorModes.get(icon.id)! } : {}) })
+        const regionId = assignedRegions.get(icon.id)
+        iconOrigins.set(icon.keyword, { fileKey, nodeId: icon.id, ...(regionId ? { regionId } : {}) })
         imported++
       }
       catch {
@@ -344,7 +383,7 @@ export async function loadFigmaSource(
         }
       }
     }
-    report({ stage: 'import', name: icon.keyword, nodeId: icon.id, completed: ++attempted, total: icons.length })
+    report({ stage: 'import', name: icon.keyword, nodeId: icon.id, ...regionInfo(icon.id), completed: ++attempted, total: icons.length })
   }
   await checkpoint(options.signal)
   issues.sort((left, right) => (left.nodeId ?? '').localeCompare(right.nodeId ?? ''))

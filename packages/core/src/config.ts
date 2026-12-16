@@ -1,4 +1,5 @@
-import type { ResolvedSourceConfig, SourceConfig } from './sources/types'
+import type { FigmaIconNodeType, FigmaNodeFilter, FigmaRegionConfig, ResolvedFigmaRegionConfig, ResolvedSourceConfig, SourceConfig } from './sources/types'
+import { join } from 'pathe'
 import { IconctlError } from './errors'
 import { parseMastergoRef } from './sources/mastergo'
 
@@ -97,9 +98,99 @@ export function resolveJsonPackage(prefix: string, value: string | JsonPackageOu
   return resolved
 }
 
-function resolveFigmaSource(source: Extract<SourceConfig, { type: 'figma' }>): Extract<ResolvedSourceConfig, { type: 'figma' }> {
+function validNodeTypes(value: unknown): value is FigmaIconNodeType[] {
+  return Array.isArray(value) && value.length > 0
+    && value.every(type => type === 'COMPONENT' || type === 'INSTANCE' || type === 'FRAME')
+}
+
+function validFilter(value: unknown): value is FigmaNodeFilter {
+  return typeof value === 'function'
+}
+
+function resolveFigmaRegion(
+  id: string,
+  region: FigmaRegionConfig,
+  source: Extract<SourceConfig, { type: 'figma' }>,
+  globalColor: string | false,
+  globalValidate: ResolvedIconctlConfig['validate'],
+): ResolvedFigmaRegionConfig {
+  if (!region || typeof region !== 'object' || Array.isArray(region)) {
+    throw new IconctlError(`Invalid Figma region "${id}". Expected a rule object.`)
+  }
+  if (region.color !== undefined && region.color !== false && (typeof region.color !== 'string' || !region.color.trim())) {
+    throw new IconctlError(`Figma region "${id}" color must be a nonempty string or false.`)
+  }
+  if (region.namePrefix !== undefined && typeof region.namePrefix !== 'string') {
+    throw new IconctlError(`Figma region "${id}" namePrefix must be a string.`)
+  }
+  if (region.skipPrefix !== undefined && (!Array.isArray(region.skipPrefix) || region.skipPrefix.some(prefix => typeof prefix !== 'string'))) {
+    throw new IconctlError(`Figma region "${id}" skipPrefix must be an array of strings.`)
+  }
+  if (region.nodeTypes !== undefined && !validNodeTypes(region.nodeTypes)) {
+    throw new IconctlError(`Figma region "${id}" nodeTypes must contain COMPONENT, INSTANCE or FRAME.`)
+  }
+  if (region.filter !== undefined && !validFilter(region.filter)) {
+    throw new IconctlError(`Figma region "${id}" filter must be a function.`)
+  }
+  if (region.transform !== undefined && typeof region.transform !== 'function') {
+    throw new IconctlError(`Figma region "${id}" transform must be a function.`)
+  }
+  if (!region.output || typeof region.output !== 'object' || Array.isArray(region.output)) {
+    throw new IconctlError(`Figma region "${id}" requires output.dir and output.prefix.`)
+  }
+  const dir = typeof region.output.dir === 'string' ? region.output.dir.trim() : ''
+  const prefix = typeof region.output.prefix === 'string' ? region.output.prefix.trim() : ''
+  if (!dir || !defaultNamePattern.test(prefix)) {
+    throw new IconctlError(`Figma region "${id}" output requires a directory and a lowercase, hyphen-separated collection prefix.`)
+  }
+  const regionValidate = region.validate
+  if (regionValidate !== undefined && (!regionValidate || typeof regionValidate !== 'object' || Array.isArray(regionValidate))) {
+    throw new IconctlError(`Figma region "${id}" validate must be an object.`)
+  }
+  for (const field of ['width', 'height'] as const) {
+    const size = regionValidate?.[field]
+    if (size !== undefined && (!Number.isFinite(size) || size <= 0)) {
+      throw new IconctlError(`Figma region "${id}" validate.${field} must be a finite positive number.`)
+    }
+  }
+  const name = regionValidate?.name
+  if (name !== undefined && !(name instanceof RegExp) && typeof name !== 'string') {
+    throw new IconctlError(`Figma region "${id}" validate.name must be a regular expression or string.`)
+  }
+  const skipPrefix = [...(region.skipPrefix ?? globalValidate.skipPrefix)]
+  let validate: ResolvedIconctlConfig['validate']
+  try {
+    validate = resolveValidation({ ...globalValidate, ...regionValidate, skipPrefix })
+  }
+  catch (cause) {
+    throw new IconctlError(`Figma region "${id}" has an invalid validate.name pattern.`, { cause })
+  }
+  const nodeTypes = region.nodeTypes ?? source.nodeTypes
+  const filter = region.filter ?? source.filter
+  const transform = region.transform ?? source.naming?.transform
+  return {
+    id,
+    color: region.color === undefined ? globalColor : region.color,
+    namePrefix: region.namePrefix?.trim() ?? source.naming?.prefix?.trim() ?? '',
+    skipPrefix,
+    ...(nodeTypes ? { nodeTypes: [...nodeTypes] } : {}),
+    ...(filter ? { filter } : {}),
+    ...(transform ? { transform } : {}),
+    output: { dir, prefix, file: join(dir, `${prefix}.json`) },
+    validate,
+  }
+}
+
+function resolveFigmaSource(
+  source: Extract<SourceConfig, { type: 'figma' }>,
+  globalColor: string | false,
+  globalValidate: ResolvedIconctlConfig['validate'],
+): Extract<ResolvedSourceConfig, { type: 'figma' }> {
   if (!source.file?.trim()) {
     throw new IconctlError('iconctl figma source is missing `file`')
+  }
+  if ('colorRegions' in source && source.colorRegions !== undefined) {
+    throw new IconctlError('Figma colorRegions was replaced by regions. Migrate each ancestor ID to a regions entry with color and output rules.')
   }
   const resolved: Extract<ResolvedSourceConfig, { type: 'figma' }> = {
     type: 'figma',
@@ -115,14 +206,17 @@ function resolveFigmaSource(source: Extract<SourceConfig, { type: 'figma' }>): E
   if (source.token) {
     resolved.token = source.token
   }
-  if (source.colorRegions !== undefined) {
-    const regions = source.colorRegions
-    if (!regions || typeof regions !== 'object' || Array.isArray(regions)
-      || !Object.keys(regions).length
-      || Object.entries(regions).some(([id, mode]) => !id || id.trim() !== id || (mode !== 'monochrome' && mode !== 'original'))) {
-      throw new IconctlError('Figma colorRegions must map ancestor IDs to monochrome or original.')
+  if (source.nodeTypes !== undefined) {
+    if (!validNodeTypes(source.nodeTypes)) {
+      throw new IconctlError('Figma nodeTypes must contain COMPONENT, INSTANCE or FRAME.')
     }
-    resolved.colorRegions = { ...regions }
+    resolved.nodeTypes = [...source.nodeTypes]
+  }
+  if (source.filter !== undefined) {
+    if (!validFilter(source.filter)) {
+      throw new IconctlError('Figma filter must be a function.')
+    }
+    resolved.filter = source.filter
   }
   if (source.iconNameForNode) {
     resolved.iconNameForNode = source.iconNameForNode
@@ -133,18 +227,34 @@ function resolveFigmaSource(source: Extract<SourceConfig, { type: 'figma' }>): E
       || (naming.duplicates !== undefined && !['error', 'suffix-node-id'].includes(naming.duplicates))
       || (naming.preserveNames !== undefined && typeof naming.preserveNames !== 'boolean')
       || (naming.namespace !== undefined && (typeof naming.namespace !== 'string' || !naming.namespace.trim()))
+      || (naming.prefix !== undefined && typeof naming.prefix !== 'string')
       || (naming.transform !== undefined && typeof naming.transform !== 'function')) {
-      throw new IconctlError('Invalid Figma naming options: use duplicates "error" or "suffix-node-id", boolean preserveNames, a nonempty namespace and a transform function.')
+      throw new IconctlError('Invalid Figma naming options: use duplicates "error" or "suffix-node-id", boolean preserveNames, string prefix, a nonempty namespace and a transform function.')
     }
     if (source.iconNameForNode && naming.transform) {
       throw new IconctlError('Use either legacy iconNameForNode or naming.transform, not both.')
     }
-    resolved.naming = { ...naming, ...(naming.namespace ? { namespace: naming.namespace.trim() } : {}) }
+    resolved.naming = { ...naming, ...(naming.namespace ? { namespace: naming.namespace.trim() } : {}), ...(naming.prefix !== undefined ? { prefix: naming.prefix.trim() } : {}) }
+  }
+  if (source.regions !== undefined) {
+    if (!source.regions || typeof source.regions !== 'object' || Array.isArray(source.regions) || !Object.keys(source.regions).length) {
+      throw new IconctlError('Figma regions must map ancestor IDs to rule objects.')
+    }
+    resolved.regions = Object.fromEntries(Object.entries(source.regions).map(([id, region]) => {
+      if (!id || id.trim() !== id) {
+        throw new IconctlError('Figma region IDs must be nonempty and trimmed.')
+      }
+      return [id, resolveFigmaRegion(id, region, source, globalColor, globalValidate)]
+    }))
+  }
+  if (source.iconNameForNode && (source.nodeTypes || source.filter || source.naming?.prefix
+    || Object.values(source.regions ?? {}).some(rule => rule.transform || rule.filter || rule.nodeTypes || rule.skipPrefix || rule.namePrefix))) {
+    throw new IconctlError('Legacy iconNameForNode owns node selection and names. Use filter and transform instead when configuring regional naming and filters.')
   }
   return resolved
 }
 
-function resolveSource(source: SourceConfig): ResolvedSourceConfig {
+function resolveSource(source: SourceConfig, color: string | false, validate: ResolvedIconctlConfig['validate']): ResolvedSourceConfig {
   switch (source.type) {
     case 'iconify': {
       const file = typeof source.file === 'string' ? source.file.trim() : ''
@@ -186,7 +296,7 @@ function resolveSource(source: SourceConfig): ResolvedSourceConfig {
       return { type: 'directory', dir: source.dir.trim() }
     }
     case 'figma':
-      return resolveFigmaSource(source)
+      return resolveFigmaSource(source, color, validate)
     case 'mastergo': {
       const ref = parseMastergoRef(source)
       const resolved: Extract<ResolvedSourceConfig, { type: 'mastergo' }> = {
@@ -267,11 +377,12 @@ export function resolveConfig(config: IconctlConfig, configFile?: string): Resol
 
   const validate = resolveValidation(config.validate)
 
+  const color = config.color === undefined ? 'currentColor' : config.color
   const resolved: ResolvedIconctlConfig = {
     prefix: config.prefix.trim(),
-    sources: config.sources.map(source => resolveSource(source)),
+    sources: config.sources.map(source => resolveSource(source, color, validate)),
     cacheDir: config.cacheDir ?? '.iconctl-cache',
-    color: config.color === undefined ? 'currentColor' : config.color,
+    color,
     output,
     validate,
   }

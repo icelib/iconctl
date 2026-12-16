@@ -23,10 +23,14 @@ export interface FigmaNamingOptions {
   duplicates?: 'error' | 'suffix-node-id'
   preserveNames?: boolean
   namespace?: string
+  prefix?: string
   transform?: FigmaNameTransform
 }
 
+export type FigmaIconNodeType = 'COMPONENT' | 'INSTANCE' | 'FRAME'
+
 export interface IconNameOptions {
+  nodeTypes?: FigmaIconNodeType[]
   skipPrefix?: string[]
 }
 
@@ -59,7 +63,8 @@ export function defaultIconNameForNode(
     return null
   }
 
-  if (node.type !== 'COMPONENT' && node.type !== 'FRAME') {
+  const nodeTypes: readonly string[] = options.nodeTypes ?? ['COMPONENT', 'FRAME']
+  if (!nodeTypes.includes(node.type)) {
     return null
   }
 

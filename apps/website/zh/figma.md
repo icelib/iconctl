@@ -69,28 +69,58 @@ Preflight 读取 Figma 文档，报告最终名称、冲突组、节点路径及
 
 简单的自定义命名可使用 `naming.transform(name, node)`：它在默认节点和草稿筛选后执行，可返回 `null` 跳过节点，结果会先规范化再处理重复名称，无需复制默认过滤逻辑。已有 `iconNameForNode` 继续完整接管命名，也可搭配重复名称策略，但不能与 `naming.transform` 同时配置。
 
-## 配色
+## 分区规则
 
-默认情况下，填充和描边跟随 `currentColor`。要在同一来源中同时维护可变色图标和固定配色图标，可以在一个 Section 中放两个子 Section 或 Frame。示例中的 `10:1` 是外层 Section，请把三个 ID 都换成实际节点 ID，并确保 `depth` 足以读取图标组件。
+在一个 Section 下放两个 Frame，就能在同一份设计稿中管理两套图标。将示例里的 `10:1` 换成外层 Section 的 ID，`10:2` 和 `10:3` 换成两个 Frame 的 ID。请确保 `depth` 足以读到图标。第一个画板继承全局的 24 × 24 和 `currentColor`，第二个画板使用 32 × 32，并保留填充、描边、渐变和透明度。
 
 ```ts
-{
-  type: 'figma',
-  file: 'https://www.figma.com/design/<fileKey>/Icons',
-  ids: ['10:1'],
-  depth: 8,
-  colorRegions: {
-    '10:2': 'monochrome',
-    '10:3': 'original',
-  },
-}
+import { defineConfig } from 'iconctl'
+
+export default defineConfig({
+  prefix: 'all',
+  color: 'currentColor',
+  validate: { width: 24, height: 24, skipPrefix: ['_', '.'] },
+  output: { json: 'dist/icons.json' },
+  sources: [{
+    type: 'figma',
+    file: 'https://www.figma.com/design/<fileKey>/Icons',
+    ids: ['10:1'],
+    depth: 8,
+    nodeTypes: ['COMPONENT'],
+    naming: { duplicates: 'suffix-node-id' },
+    regions: {
+      '10:2': {
+        output: { dir: 'dist/ui', prefix: 'ui' },
+      },
+      '10:3': {
+        color: false,
+        namePrefix: 'brand',
+        skipPrefix: ['_', '.', 'WIP'],
+        nodeTypes: ['COMPONENT', 'INSTANCE'],
+        filter: node => !node.name.endsWith(' Draft'),
+        transform: name => name.replace(/^logo-/, ''),
+        validate: { name: /^brand-/, width: 32, height: 32 },
+        output: { dir: 'dist/art', prefix: 'logos' },
+      },
+    },
+  }],
+})
 ```
 
-`monochrome` 让图标跟随 `currentColor`。`original` 保留固定色、渐变和透明度，也适合只有一种颜色的品牌图标。全局 `color: false` 会保留所有原色，自定义色值（如 `'#2563eb'`）会覆盖两个分区的配色。
+同步会生成合并文件 `dist/icons.json`，以及两个独立文件 `dist/ui/ui.json` 和 `dist/art/logos.json`。每区都要填写 `output.dir` 和 `output.prefix`，后者同时决定集合前缀和文件名。后续来源可以覆盖合并集合中的同名图标，分区文件仍保留该区域自己的图标。所有文件在同一事务中提交。
 
-每个有效图标的祖先节点中必须恰好有一个配置的分区。配置为分区的 Frame 会作为容器继续向下扫描，其他 Frame 沿用原有图标识别规则。分区改名不影响配色，移动图标即可切换模式，重建分区后需更新节点 ID。
+### 规则执行顺序
 
-执行 `iconctl preflight` 查看数量，或在 `iconctl preflight --json` 和 `iconctl sync --dry-run --json` 的 `naming[].mappings[].colorMode` 中查看逐图标归属。未匹配或同时匹配多个分区时，分别报告 `FIGMA_COLOR_REGION_MISSING` 或 `FIGMA_COLOR_REGION_CONFLICT`。即使传入 `--continue`，同步也会在请求该来源的 SVG 前停止，保留已有产物。
+- 按祖先节点 ID 匹配，配置为区域的 Frame 视为容器。每个有效图标必须恰好属于一个区域。未匹配或同时匹配多个区域会分别报 `FIGMA_REGION_MISSING` 或 `FIGMA_REGION_CONFLICT`。即使传入 `--continue`，同步也会在请求该来源的 SVG 前终止。
+- 未填写的字段逐项继承根级 `color`、`validate.name`、`validate.width`、`validate.height`、`validate.skipPrefix`，以及来源级 `nodeTypes`、`filter`、`naming.prefix` 和 `naming.transform`。数组整体替换。用 `skipPrefix: []` 或 `namePrefix: ''` 清空继承值。即使全局指定了固定色或 `false`，区域显式指定的配色仍然优先。
+- 默认识别可见组件和画板，可通过 `nodeTypes` 选择实例。按原始图层名检查 `skipPrefix` 后，依次调用同步函数 `filter(node, name)` 和 `transform(name, node)`。前者接收规范化后的名称并返回布尔值，后者返回字符串或 `null`。返回 `false` 或 `null` 会跳过该节点。旧的 `iconNameForNode` 完整接管命名和过滤，不能与这些覆盖规则混用。
+- 转换结果规范化后，以连字符拼接 `namePrefix`。示例中第二个画板的 `Logo Bell` 会变成 `brand-bell`。所有区域共用来源级 `naming.duplicates` 和命名清单。开启 `preserveNames` 后，移动节点会切换区域，已分配的公共名称可以保持不变。校验针对最终名称和 SVG 的 viewBox 尺寸。
+
+### 从 colorRegions 迁移
+
+将 `colorRegions` 改为 `regions`，给每个区域补上输出配置。原来的 `monochrome` 对应 `color: 'currentColor'`，`original` 对应 `color: false`。如需继承根级配色，可省略 `color`。读取 `naming[].mappings[].colorMode` 的代码改为读取 `regionId`。
+
+执行 `iconctl preflight --json` 可以查看 `regions` 中的数量、输出路径和逐图标归属，无需下载 SVG。写入前用 `iconctl sync --dry-run --json` 检查实际 SVG 尺寸和输出冲突。
 
 ## 配置
 
