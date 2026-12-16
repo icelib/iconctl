@@ -66,6 +66,10 @@
   dir: packages/core
   intents:
     - spicy-toys-divide
+"@iconctl/core@1.0.0":
+  dir: packages/core
+  intents:
+    - light-bees-drive
 "@iconctl/icons@0.0.1":
   dir: packages/icons
   intents:
@@ -138,3 +142,7 @@ iconctl@0.5.0:
   dir: apps/cli
   intents:
     - spicy-toys-divide
+iconctl@1.0.0:
+  dir: apps/cli
+  intents:
+    - light-bees-drive
