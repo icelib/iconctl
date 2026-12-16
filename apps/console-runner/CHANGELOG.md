@@ -1,5 +1,12 @@
 # @iconctl/console-runner
 
+## 0.0.2
+
+### Patch Changes
+
+- Updated dependencies:
+  - @iconctl/core@0.5.0
+
 ## 0.0.1
 
 ### Patch Changes

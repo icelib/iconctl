@@ -62,6 +62,10 @@
   dir: packages/core
   intents:
     - great-apes-cry
+"@iconctl/core@0.5.0":
+  dir: packages/core
+  intents:
+    - spicy-toys-divide
 "@iconctl/icons@0.0.1":
   dir: packages/icons
   intents:
@@ -130,3 +134,7 @@ iconctl@0.4.3:
   dir: apps/cli
   intents:
     - great-apes-cry
+iconctl@0.5.0:
+  dir: apps/cli
+  intents:
+    - spicy-toys-divide
