@@ -4,7 +4,7 @@ import type { FigmaNamingManifest } from '../figma-naming-plan'
 import type { ProgressReporter } from '../progress'
 import type { RequestOptions } from '../request-options'
 import type { FigmaSourceLoadOptions } from './figma'
-import type { LoadedSource, ResolvedSourceConfig } from './types'
+import type { FigmaColorMode, LoadedSource, ResolvedSourceConfig } from './types'
 import { blankIconSet } from '@iconify/tools'
 import { checkpoint } from '../abort'
 import { IconctlError } from '../errors'
@@ -161,6 +161,7 @@ export interface IconOrigin {
   sourceIndex: number
   fileKey?: string
   nodeId?: string
+  colorMode?: FigmaColorMode
 }
 
 export async function mergeLoadedSources(prefix: string, loaded: LoadedSource[], signal?: AbortSignal): Promise<{ iconSet: IconSet, origins: Map<string, IconOrigin> }> {

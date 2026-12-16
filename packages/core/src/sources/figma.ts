@@ -4,7 +4,7 @@ import type { FigmaNamingManifest, FigmaNamingPlan } from '../figma-naming-plan'
 import type { FigmaAuth } from '../figma/auth'
 import type { ProgressReporter } from '../progress'
 import type { RequestOptions } from '../request-options'
-import type { LoadedSource, ResolvedFigmaSourceConfig } from './types'
+import type { FigmaColorMode, LoadedSource, ResolvedFigmaSourceConfig } from './types'
 import { blankIconSet, cleanupSVG, SVG } from '@iconify/tools'
 import { getFigmaIconNodes } from '@iconify/tools/lib/import/figma/nodes'
 import { resolve } from 'pathe'
@@ -79,10 +79,19 @@ export async function loadFigmaSource(
   }
   report({ stage: 'document', completed: 1, total: 1 })
   throwIfAborted(options.signal)
+  const { colorRegions } = source
   const parentPaths = new Map<string, string[]>()
+  const regionIds = new Map<string, string[]>()
   const nodes = getFigmaIconNodes(document, {
     iconNameForNode: (node, result, document) => {
+      // A configured frame is a container. Let discovery descend into it.
+      if (colorRegions && node.type === 'FRAME' && Object.hasOwn(colorRegions, node.id)) {
+        return null
+      }
       parentPaths.set(node.id, node.parents.map(parent => parent.name))
+      if (colorRegions) {
+        regionIds.set(node.id, node.parents.filter(parent => Object.hasOwn(colorRegions, parent.id)).map(parent => parent.id))
+      }
       // The legacy callback remains a complete override, including filtering
       // and exact custom keywords. The new transform composes with defaults.
       if (source.iconNameForNode) {
@@ -119,6 +128,32 @@ export async function loadFigmaSource(
     ? allocateFigmaNames(namingCandidates, { duplicates: 'suffix-node-id', preserveNames, ...(previous ? { previous: previous.entries } : {}) }).names
     : allocation.names
   const figmaUrl = (nodeId: string) => `https://www.figma.com/design/${fileKey}?node-id=${encodeURIComponent(nodeId)}`
+  const colorModes = new Map<string, FigmaColorMode>()
+  if (colorRegions) {
+    for (const candidate of namingCandidates) {
+      const regions = regionIds.get(candidate.nodeId) ?? []
+      if (regions.length === 1) {
+        colorModes.set(candidate.nodeId, colorRegions[regions[0]!]!)
+        continue
+      }
+      issues.push({
+        name: candidate.baseName,
+        nodeId: candidate.nodeId,
+        fileKey,
+        sourceType: 'figma',
+        ...(options.sourceIndex === undefined ? {} : { sourceIndex: options.sourceIndex }),
+        stage: 'import',
+        code: regions.length ? 'FIGMA_COLOR_REGION_CONFLICT' : 'FIGMA_COLOR_REGION_MISSING',
+        severity: 'error',
+        originalName: candidate.originalName,
+        parentPath: candidate.parentPath,
+        figmaUrl: figmaUrl(candidate.nodeId),
+        message: regions.length
+          ? `Multiple Figma color regions match: ${regions.join(', ')}.`
+          : `Move the icon into one Figma color region: ${Object.keys(colorRegions).join(', ')}.`,
+      })
+    }
+  }
   for (const group of allocation.collisions) {
     for (const candidate of group.nodes) {
       issues.push({
@@ -167,6 +202,7 @@ export async function loadFigmaSource(
   const mappings = namingCandidates.map(candidate => ({
     ...candidate,
     figmaUrl: figmaUrl(candidate.nodeId),
+    ...(colorModes.has(candidate.nodeId) ? { colorMode: colorModes.get(candidate.nodeId)! } : {}),
     ...(allocation.names[candidate.nodeId] === undefined ? {} : { name: allocation.names[candidate.nodeId] }),
     ...(previous?.entries[candidate.nodeId] ? { previousName: previous.entries[candidate.nodeId]!.name } : {}),
   })).sort((a, b) => a.nodeId.localeCompare(b.nodeId))
@@ -195,6 +231,9 @@ export async function loadFigmaSource(
   }
   if (options.namingOnly) {
     return { type: 'figma', notModified: false, issues, fileKey, fileVersion: document.version, lastModified: document.lastModified, ...naming }
+  }
+  if (colorRegions && colorModes.size !== candidates.length) {
+    throw new IconctlSyncError(issues, 'Invalid Figma color region assignment')
   }
   const reportIssue = (icon: typeof candidates[number], stage: SyncIssue['stage'], message: string, error?: unknown) => {
     const issue: SyncIssue = { name: icon.keyword, nodeId: icon.id, fileKey, sourceType: 'figma', stage, message, ...(options.sourceIndex !== undefined ? { sourceIndex: options.sourceIndex } : {}) }
@@ -295,7 +334,7 @@ export async function loadFigmaSource(
         if (!iconSet.fromSVG(icon.keyword, svg)) {
           throw new Error('Invalid SVG')
         }
-        iconOrigins.set(icon.keyword, { fileKey, nodeId: icon.id })
+        iconOrigins.set(icon.keyword, { fileKey, nodeId: icon.id, ...(colorModes.has(icon.id) ? { colorMode: colorModes.get(icon.id)! } : {}) })
         imported++
       }
       catch {

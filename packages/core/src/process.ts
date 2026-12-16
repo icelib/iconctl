@@ -2,6 +2,7 @@ import type { IconSet } from '@iconify/tools'
 import type { ResolvedIconctlConfig } from './config'
 import type { SyncIssue } from './errors'
 import type { ProgressReporter } from './progress'
+import type { IconOrigin } from './sources/load'
 import {
   cleanupSVG,
   isEmptyColor,
@@ -20,7 +21,7 @@ export interface ProcessResult {
 
 type ProcessOptions = Pick<ResolvedIconctlConfig, 'color'>
 
-function processIcon(iconSet: IconSet, config: ProcessOptions, name: string, result: ProcessResult): void {
+function processIcon(iconSet: IconSet, config: ProcessOptions, name: string, result: ProcessResult, origin?: IconOrigin): void {
   let stage = 'reading SVG'
   try {
     const svg = iconSet.toSVG(name)
@@ -30,9 +31,10 @@ function processIcon(iconSet: IconSet, config: ProcessOptions, name: string, res
     stage = 'cleaning SVG'
     cleanupSVG(svg)
     removeFigmaClipPathFromSVG(svg)
-    if (config.color !== false) {
+    // Explicit global overrides take precedence over the Figma region.
+    const color = config.color === 'currentColor' && origin?.colorMode === 'original' ? false : config.color
+    if (color !== false) {
       stage = 'normalizing SVG colors'
-      const color = config.color
       parseColors(svg, {
         defaultColor: color,
         callback: (_attr, colorStr, parsed) => {
@@ -67,7 +69,7 @@ export function processIconSet(iconSet: IconSet, config: ProcessOptions): Proces
   return result
 }
 
-export async function processIconSetAsync(iconSet: IconSet, config: ProcessOptions, signal?: AbortSignal, report?: ProgressReporter): Promise<ProcessResult> {
+export async function processIconSetAsync(iconSet: IconSet, config: ProcessOptions, signal?: AbortSignal, report?: ProgressReporter, origins?: ReadonlyMap<string, IconOrigin>): Promise<ProcessResult> {
   const result: ProcessResult = { processed: 0, failed: [], issues: [] }
   const total = iconSet.list(['icon']).length
   let completed = 0
@@ -75,7 +77,7 @@ export async function processIconSetAsync(iconSet: IconSet, config: ProcessOptio
   await iconSet.forEach(async (name, type) => {
     await checkpoint(signal)
     if (type === 'icon') {
-      processIcon(iconSet, config, name, result)
+      processIcon(iconSet, config, name, result, origins?.get(name))
       report?.({ stage: 'process', name, completed: ++completed, total })
     }
   })

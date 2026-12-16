@@ -34,6 +34,8 @@ export type {
   FigmaAuthOptions,
   FigmaAuthSource,
   FigmaAuthSourceInspection,
+  FigmaColorMode,
+  FigmaNamingMapping,
   IconComparisonEntry,
   IconctlConfig,
   IconctlErrorOptions,

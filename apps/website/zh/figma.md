@@ -69,6 +69,29 @@ Preflight 读取 Figma 文档，报告最终名称、冲突组、节点路径及
 
 简单的自定义命名可使用 `naming.transform(name, node)`：它在默认节点和草稿筛选后执行，可返回 `null` 跳过节点，结果会先规范化再处理重复名称，无需复制默认过滤逻辑。已有 `iconNameForNode` 继续完整接管命名，也可搭配重复名称策略，但不能与 `naming.transform` 同时配置。
 
+## 配色
+
+默认情况下，填充和描边跟随 `currentColor`。要在同一来源中同时维护可变色图标和固定配色图标，可以在一个 Section 中放两个子 Section 或 Frame。示例中的 `10:1` 是外层 Section，请把三个 ID 都换成实际节点 ID，并确保 `depth` 足以读取图标组件。
+
+```ts
+{
+  type: 'figma',
+  file: 'https://www.figma.com/design/<fileKey>/Icons',
+  ids: ['10:1'],
+  depth: 8,
+  colorRegions: {
+    '10:2': 'monochrome',
+    '10:3': 'original',
+  },
+}
+```
+
+`monochrome` 让图标跟随 `currentColor`。`original` 保留固定色、渐变和透明度，也适合只有一种颜色的品牌图标。全局 `color: false` 会保留所有原色，自定义色值（如 `'#2563eb'`）会覆盖两个分区的配色。
+
+每个有效图标的祖先节点中必须恰好有一个配置的分区。配置为分区的 Frame 会作为容器继续向下扫描，其他 Frame 沿用原有图标识别规则。分区改名不影响配色，移动图标即可切换模式，重建分区后需更新节点 ID。
+
+执行 `iconctl preflight` 查看数量，或在 `iconctl preflight --json` 和 `iconctl sync --dry-run --json` 的 `naming[].mappings[].colorMode` 中查看逐图标归属。未匹配或同时匹配多个分区时，分别报告 `FIGMA_COLOR_REGION_MISSING` 或 `FIGMA_COLOR_REGION_CONFLICT`。即使传入 `--continue`，同步也会在请求该来源的 SVG 前停止，保留已有产物。
+
 ## 配置
 
 ```ts

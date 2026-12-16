@@ -234,7 +234,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   }
 
   const reportIcon: ProgressReporter = event => report({ ...event, ...(event.name ? origins.get(event.name) : {}) })
-  const processed = await processIconSetAsync(iconSet, config, options.signal, reportIcon)
+  const processed = await processIconSetAsync(iconSet, config, options.signal, reportIcon, origins)
   const validation = await validateIconSetAsync(iconSet, config, options.signal, reportIcon)
   const issues: SyncIssue[] = [
     ...sourceIssues,
