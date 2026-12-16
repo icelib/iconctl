@@ -70,6 +70,20 @@ describe('Figma naming preflight command', () => {
     expect(process.exitCode).toBe(0)
   })
 
+  it('summarizes the configured color regions in human output', async () => {
+    const plan = namingPlan()
+    const mapping = plan.mappings[0]!
+    vi.mocked(preflightFigmaNaming).mockResolvedValue({
+      complete: true,
+      naming: [{ ...plan, mappings: [{ ...mapping, colorMode: 'original' }, { ...mapping, nodeId: '1:3', name: 'bell-1-3', colorMode: 'monochrome' }] }],
+      issues: [],
+      publicNames: { added: [], removed: [], deletionsReliable: true },
+      files: [],
+    })
+    await runCli(['node', 'iconctl', 'preflight'])
+    expect(consola.info).toHaveBeenCalledWith('Color regions: 1 monochrome, 1 original')
+  })
+
   it('returns an incomplete JSON report and exits nonzero without a second error envelope', async () => {
     vi.mocked(preflightFigmaNaming).mockResolvedValue({
       complete: false,

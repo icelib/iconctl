@@ -5,6 +5,8 @@ import type { FigmaNameEntry } from '../figma-naming'
 import type { FigmaNamingPlan } from '../figma-naming-plan'
 import type { FigmaNamingOptions } from '../naming'
 
+export type FigmaColorMode = 'monochrome' | 'original'
+
 export interface FigmaSourceConfig {
   type: 'figma'
   file: string
@@ -12,6 +14,8 @@ export interface FigmaSourceConfig {
   depth?: number
   ids?: string[]
   token?: string
+  /** Classify icons by a matching ancestor ID. Each eligible icon must match exactly one region. */
+  colorRegions?: Record<string, FigmaColorMode>
   iconNameForNode?: FigmaImportNodeFilter
   naming?: FigmaNamingOptions
 }
@@ -69,6 +73,7 @@ export interface ResolvedFigmaSourceConfig {
   depth: number
   ids?: string[]
   token?: string
+  colorRegions?: Record<string, FigmaColorMode>
   iconNameForNode?: FigmaImportNodeFilter
   naming?: FigmaNamingOptions
 }
@@ -124,7 +129,7 @@ export interface LoadedSource {
   type: SourceConfig['type']
   iconSet?: IconSet
   /** Coordinates of the last successfully imported icon for each final name. */
-  iconOrigins?: Map<string, { fileKey: string, nodeId: string }>
+  iconOrigins?: Map<string, { fileKey: string, nodeId: string, colorMode?: FigmaColorMode }>
   notModified: boolean
   fileKey?: string
   fileVersion?: string

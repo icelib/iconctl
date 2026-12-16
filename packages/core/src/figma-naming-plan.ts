@@ -1,6 +1,6 @@
 import type { ResolvedIconctlConfig } from './config'
 import type { FigmaNameEntry } from './figma-naming'
-import type { ResolvedFigmaSourceConfig } from './sources/types'
+import type { FigmaColorMode, ResolvedFigmaSourceConfig } from './sources/types'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ export interface FigmaNamingMapping {
   originalName: string
   baseName: string
   parentPath: string[]
+  colorMode?: FigmaColorMode
   figmaUrl: string
   name?: string
   previousName?: string

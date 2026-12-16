@@ -69,7 +69,26 @@ For simple custom naming, use `naming.transform(name, node)`: it runs after the 
 
 ## Color
 
-Monochrome icons only. The pipeline rewrites fills to `currentColor`.
+By default, fills and strokes follow `currentColor`. To mix themeable icons and fixed palettes in one source, put two sections or frames under a common section. In this example, `10:1` is the common section. Replace all three IDs with those from your file and set `depth` high enough to reach the components.
+
+```ts
+{
+  type: 'figma',
+  file: 'https://www.figma.com/design/<fileKey>/Icons',
+  ids: ['10:1'],
+  depth: 8,
+  colorRegions: {
+    '10:2': 'monochrome',
+    '10:3': 'original',
+  },
+}
+```
+
+`monochrome` uses `currentColor`. `original` preserves fixed colors, gradients and opacity, even for a single brand color. The global `color: false` preserves all palettes and a custom color string such as `'#2563eb'` overrides both modes.
+
+Each eligible icon must have exactly one configured ancestor. A configured frame acts as a container. Other frames still follow the usual icon discovery rules. Rename a section freely, move an icon to change its mode, and update the ID if you recreate a section.
+
+Run `iconctl preflight` for counts or inspect `naming[].mappings[].colorMode` in `iconctl preflight --json` and `iconctl sync --dry-run --json`. Missing or overlapping assignments produce `FIGMA_COLOR_REGION_MISSING` or `FIGMA_COLOR_REGION_CONFLICT`. Sync stops before requesting SVGs for that source and leaves existing outputs intact, even with `--continue`.
 
 ## Config
 

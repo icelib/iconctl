@@ -115,6 +115,15 @@ function resolveFigmaSource(source: Extract<SourceConfig, { type: 'figma' }>): E
   if (source.token) {
     resolved.token = source.token
   }
+  if (source.colorRegions !== undefined) {
+    const regions = source.colorRegions
+    if (!regions || typeof regions !== 'object' || Array.isArray(regions)
+      || !Object.keys(regions).length
+      || Object.entries(regions).some(([id, mode]) => !id || id.trim() !== id || (mode !== 'monochrome' && mode !== 'original'))) {
+      throw new IconctlError('Figma colorRegions must map ancestor IDs to monochrome or original.')
+    }
+    resolved.colorRegions = { ...regions }
+  }
   if (source.iconNameForNode) {
     resolved.iconNameForNode = source.iconNameForNode
   }

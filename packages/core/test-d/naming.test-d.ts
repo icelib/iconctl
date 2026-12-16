@@ -1,5 +1,5 @@
 import type { FigmaImportNodeData } from '@iconify/tools/lib/import/figma/types/nodes'
-import type { FigmaNamingManifest, FigmaNamingMapping, FigmaNamingPlan, FigmaNamingPreflightResult, FigmaSourceConfig, FigmaNamingNode as RootNode, FigmaNamingOptions as RootOptions, FigmaNameTransform as RootTransform, SyncResult } from '..'
+import type { FigmaColorMode, FigmaNamingManifest, FigmaNamingMapping, FigmaNamingPlan, FigmaNamingPreflightResult, FigmaSourceConfig, FigmaNamingNode as RootNode, FigmaNamingOptions as RootOptions, FigmaNameTransform as RootTransform, SyncResult } from '..'
 import type { FigmaNameTransform, FigmaNamingNode, FigmaNamingOptions, FigmaNamingParentNode, IconNameOptions } from '../src/naming'
 import { expectAssignable, expectError, expectType } from 'tsd'
 import { defineConfig, preflightFigmaNaming, resolveConfig } from '..'
@@ -42,3 +42,8 @@ expectType<number>(plan.sourceIndex)
 expectType<string>(plan.namespace)
 const manifest: FigmaNamingManifest = { version: 1, sources: {} }
 expectType<1>(manifest.version)
+
+const regions: Record<string, FigmaColorMode> = { '1:1': 'monochrome', '1:2': 'original' }
+expectAssignable<FigmaSourceConfig>({ ...source, colorRegions: regions })
+expectError<FigmaSourceConfig>({ ...source, colorRegions: { '1:1': 'guess' } })
+expectType<FigmaColorMode | undefined>(plan.mappings[0]!.colorMode)
