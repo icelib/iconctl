@@ -54,6 +54,10 @@ This policy defaults to `preserveNames: true`. Successful syncs save assignments
 
 Saved assignments survive layer reordering, insertion and renaming. Deleted nodes keep their names reserved and recover them when restored; a different node cannot take over that public name. To migrate a public name, explicitly review and edit its manifest assignment. A malformed manifest or duplicate saved names fails instead of silently resetting ownership. `preserveNames: false` ignores saved assignments and recomputes names deterministically from the current document.
 
+Switching to source names keeps historical assignments on disk by default. To release them, set `pruneNamingManifest: true` at the config root. A complete sync prunes only the configured source-named `[fileKey, namespace]` pairs. Other files, unrelated namespaces and identities still preserved by any source remain intact. Clearing the last source removes the manifest atomically with the icon outputs. Commit the old manifest first if you might need to restore the assignments.
+
+Preflight, dry runs, cancellation and partial syncs leave ownership intact. With pruning enabled, a corrupt manifest blocks sync until repaired. In `iconctl sync --json`, `removedFiles` lists actual manifest deletions and `outputFiles` includes updated shared files. The report gives the Figma `namingPolicy` and a `regions` summary with exported icon counts and paths.
+
 Before first adopting this policy for an existing library, inspect the proposed node-to-name assignments:
 
 ```bash

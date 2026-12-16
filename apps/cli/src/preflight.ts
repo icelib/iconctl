@@ -26,6 +26,7 @@ export async function runPreflight(options: PreflightCommandOptions, context: Co
     process.stdout.write(`${JSON.stringify({
       complete: result.complete,
       naming: result.naming,
+      namingPolicy: result.namingPolicy,
       issues: result.issues,
       publicNames: result.publicNames,
       regions: result.regions,

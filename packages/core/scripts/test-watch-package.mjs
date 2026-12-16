@@ -74,6 +74,15 @@ try {
   const typeProbe = `import { watch, IconctlAbortError, defineConfig, resolveConfig, exportOutputs, sync, type IconctlOutputConfig, type SyncResult, type WatchEvent } from '@iconctl/core'
 import { renderIconNameTypes, writeIconNameTypes, type IconNameTypesSummary, type WriteIconNameTypesOptions } from '@iconctl/core'
 import { renderIconNameTypes as renderTypes, writeIconNameTypes as writeTypes, type IconNameTypesSummary as TypesSummary, type WriteIconNameTypesOptions as TypesOptions } from 'iconctl'
+import { resolveFigmaNamingPolicy, reconcileFigmaNamingManifest, validateFigmaNamingManifest, type FigmaNamingManifest, type FigmaNamingPolicy, type FigmaNamingReconciliation, type FigmaRegionSnapshot } from 'iconctl'
+const namingPolicy: FigmaNamingPolicy | undefined = resolveFigmaNamingPolicy(resolveConfig({ prefix: 'brand', sources: [{ type: 'directory', dir: 'raw' }] }))
+declare const manifestInput: unknown
+validateFigmaNamingManifest(manifestInput)
+const namingManifest: FigmaNamingManifest = manifestInput
+const reconciliation: FigmaNamingReconciliation = reconcileFigmaNamingManifest(namingManifest, { prefix: 'brand', icons: {} })
+declare const region: FigmaRegionSnapshot
+const regionalJson: SyncResult['json'] = region.json
+void namingPolicy; void reconciliation; void regionalJson
 import { inspectFigmaAuth as inspectAuth, serializeIconctlError as serializeError,
   type IconctlErrorOptions as FacadeErrorOptions, type SerializedIconctlError as FacadeError, type SerializeIconctlErrorOptions as FacadeSerializationOptions, type SyncIssue as FacadeIssue,
   type RequestOptions as FacadeRequestOptions, type FigmaAuthOptions as FacadeAuthOptions, type SyncOptions as FacadeSyncOptions,
@@ -182,6 +191,13 @@ void watch; void IconctlAbortError; void event; void requestFigmaToken; void exp
       const cli = ${mode === 'cjs' ? 'require(\'iconctl\')' : 'await import(\'iconctl\')'}
       assert.equal(cli.inspectFigmaAuth, core.inspectFigmaAuth)
       assert.equal(cli.serializeIconctlError, core.serializeIconctlError)
+      assert.equal(cli.resolveFigmaNamingPolicy, core.resolveFigmaNamingPolicy)
+      assert.equal(cli.reconcileFigmaNamingManifest, core.reconcileFigmaNamingManifest)
+      assert.equal(cli.validateFigmaNamingManifest, core.validateFigmaNamingManifest)
+      const manifest = { version: 1, sources: {} }
+      cli.validateFigmaNamingManifest(manifest)
+      assert.deepEqual(cli.reconcileFigmaNamingManifest(manifest, { prefix: 'brand', icons: {} }), { complete: true, manifest })
+      assert.equal(cli.resolveFigmaNamingPolicy(cli.resolveConfig({ prefix: 'brand', sources: [{ type: 'directory', dir: 'raw' }] })), undefined)
       const safe = cli.serializeIconctlError(new cli.IconctlError('Bearer facade-private-token', { code: 'FIGMA_HTTP_ERROR', httpStatus: 429, retryable: true }))
       assert.equal(safe.httpStatus, 429)
       assert(!JSON.stringify(safe).includes('facade-private-token'))

@@ -1,13 +1,48 @@
 import type { IconSet } from '@iconify/tools'
+import type { IconifyJSON } from '@iconify/types'
 import type { ResolvedIconctlConfig } from './config'
 import type { SyncIssue } from './errors'
 import type { IconOrigin } from './sources/load'
 import type { LoadedSource, ResolvedFigmaRegionConfig } from './sources/types'
 import { blankIconSet } from '@iconify/tools'
+import { resolve } from 'pathe'
 import { checkpoint } from './abort'
 import { IconctlError } from './errors'
+import { parseFigmaFileKey } from './file-key'
 import { processIconSetAsync } from './process'
 import { validateIconSetAsync } from './validate'
+
+export interface FigmaRegionSnapshot {
+  sourceIndex: number
+  fileKey: string
+  regionId: string
+  prefix: string
+  outputFile: string
+  count: number
+  json: IconifyJSON
+}
+
+export function regionTargets(config: ResolvedIconctlConfig, cwd: string) {
+  return config.sources.flatMap((source, sourceIndex) => source.type === 'figma'
+    ? Object.values(source.regions ?? {}).map(region => ({
+        sourceIndex,
+        fileKey: parseFigmaFileKey(source.file),
+        regionId: region.id,
+        prefix: region.output.prefix,
+        outputFile: resolve(cwd, region.output.file),
+      }))
+    : [])
+}
+
+export function regionSnapshots(config: ResolvedIconctlConfig, cwd: string, collections: ReadonlyMap<string, IconifyJSON | undefined>): FigmaRegionSnapshot[] {
+  return regionTargets(config, cwd).map((target) => {
+    const json = collections.get(target.outputFile)
+    if (!json || json.prefix !== target.prefix || !json.icons) {
+      throw new IconctlError(`Missing or invalid Figma region output: ${target.outputFile}`)
+    }
+    return { ...target, count: Object.keys(json.icons).length + Object.keys(json.aliases ?? {}).length, json }
+  })
+}
 
 export function regionRules(config: ResolvedIconctlConfig, origins: ReadonlyMap<string, IconOrigin>) {
   const rules = new Map<string, ResolvedFigmaRegionConfig>()

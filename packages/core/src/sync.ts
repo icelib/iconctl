@@ -3,8 +3,9 @@ import type { IconifyJSON } from '@iconify/types'
 import type { ResolvedIconctlConfig } from './config'
 import type { IconDiff } from './diff'
 import type { SyncIssue } from './errors'
-import type { FigmaNamingManifest, FigmaNamingPlan } from './figma-naming-plan'
+import type { FigmaNamingManifest, FigmaNamingPlan, FigmaNamingPolicy } from './figma-naming-plan'
 import type { ProgressReporter, SyncProgressHandler } from './progress'
+import type { FigmaRegionSnapshot } from './region-outputs'
 import type { RequestOptions } from './request-options'
 import type { FigmaSourceLoadOptions } from './sources/figma'
 import type { IconOrigin } from './sources/load'
@@ -16,15 +17,15 @@ import { dirname, resolve } from 'pathe'
 import { checkpoint, throwIfAborted } from './abort'
 import { writeChangelog } from './changelog'
 import { diffIconSets } from './diff'
-import { IconctlSyncError } from './errors'
+import { IconctlError, IconctlSyncError } from './errors'
 import { generateOutputs, outputTargets, readPreviousIconJson, stagedConfig } from './export'
-import { namingManifestPath, readFigmaNamingManifest, serializeFigmaNamingManifest, usesFigmaNamingManifest, withFigmaNamingLock, writeFigmaNamingManifest } from './figma-naming-plan'
+import { currentNamingManifest, namingManifestPath, pruneSourceNames, readFigmaNamingManifest, resolveFigmaNamingPolicy, serializeFigmaNamingManifest, usesFigmaNamingManifest, withFigmaNamingLock, writeFigmaNamingManifest } from './figma-naming-plan'
 import { captureOutputProof, matchesOutputProof } from './output-proof'
 import { OutputTransaction, validateOutputTargets } from './output-transaction'
 import { renderPreviewHtml } from './preview'
 import { processIconSetAsync } from './process'
 import { createProgressReporter } from './progress'
-import { buildRegionOutputs, regionRules } from './region-outputs'
+import { buildRegionOutputs, regionRules, regionSnapshots, regionTargets } from './region-outputs'
 import { resolveRequestOptions } from './request-options'
 import { loadSources, mergeLoadedSources } from './sources/load'
 import { validateIconSetAsync } from './validate'
@@ -58,6 +59,12 @@ export interface SyncResult {
   files: string[]
   json: IconifyJSON
   naming?: FigmaNamingPlan[]
+  namingPolicy?: FigmaNamingPolicy
+  /** Ownership for this run's preserved Figma identities, available only on complete results. */
+  namingManifest?: FigmaNamingManifest
+  regionSnapshots?: FigmaRegionSnapshot[]
+  /** Naming manifest files actually removed by this sync. */
+  removedFiles?: string[]
 }
 
 interface CacheMeta {
@@ -100,6 +107,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   const previous = await readPreviousIconJson(resolve(cwd, config.output.json))
   const cacheMetaFile = resolve(cwd, config.cacheDir, 'meta.json')
   const previousMeta = await readCacheMeta(cacheMetaFile)
+  const namingPolicy = options.iconSet ? undefined : resolveFigmaNamingPolicy(config)
   const manifestFile = namingManifestPath(config, cwd)
   const manifest = !options.iconSet && usesFigmaNamingManifest(config) ? await readFigmaNamingManifest(manifestFile) : undefined
   const nextManifest: FigmaNamingManifest | undefined = manifest ? { version: 1, sources: { ...manifest.sources } } : undefined
@@ -127,19 +135,22 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
   const sourceSummaries: SyncResult['sources'] = []
   const naming: FigmaNamingPlan[] = []
   let loadedSources: LoadedSource[] = []
+  let pruned = false
 
   if (!iconSet) {
     // A callback may depend on captured values that its source text cannot fingerprint.
     const dynamicRegions = config.sources.some(source => source.type === 'figma' && source.regions
       && (source.iconNameForNode || source.filter || source.naming?.transform
         || Object.values(source.regions).some(region => region.filter || region.transform)))
+    const cachedRegions = new Map<string, IconifyJSON | undefined>(regionTargets(config, cwd).map(target => [target.outputFile, undefined]))
     const completedOutputs = !dynamicRegions && previous
       && previousMeta?.validationVersion === validationVersion
       && previousMeta?.outputDigest === createHash('sha256').update(JSON.stringify(previous)).digest('hex')
       && previousMeta?.configDigest === configDigest
       && previousMeta?.lastModified
-      && (!config.sources.some(source => source.type === 'figma') || Array.isArray(previousMeta.naming))
-      && await matchesOutputProof(previousMeta.outputProof, config, previous, cwd, options.signal)
+      && (!namingPolicy || (Array.isArray(previousMeta.naming) && previousMeta.naming.length > 0
+        && previousMeta.naming.every(plan => typeof plan?.preserveNames === 'boolean')))
+      && await matchesOutputProof(previousMeta.outputProof, config, previous, cwd, options.signal, cachedRegions)
     const loaded = await loadSources({
       cwd,
       config,
@@ -171,7 +182,11 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
     notModified = loaded.length > 0 && loaded.every(item => item.notModified)
     if (notModified) {
       const json = previous ?? { prefix: config.prefix, icons: {} }
+      const namingManifest = currentNamingManifest(manifest, config)
       const result: SyncResult = {
+        ...(namingPolicy ? { namingPolicy, removedFiles: [] } : {}),
+        ...(namingManifest ? { namingManifest } : {}),
+        ...(cachedRegions.size ? { regionSnapshots: regionSnapshots(config, cwd, cachedRegions) } : {}),
         prefix: config.prefix,
         complete: true,
         notModified,
@@ -217,7 +232,7 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
             fileKey: item.namingPlan.fileKey,
             namespace: item.namingPlan.namespace,
             entries: item.namingEntries,
-            activeNodeIds: item.namingPlan.mappings.filter(mapping => mapping.name !== undefined).map(mapping => mapping.nodeId),
+            activeNodeIds: item.namingPlan.mappings.filter(mapping => mapping.name !== undefined).map(mapping => mapping.nodeId).sort(),
           }
         }
       }
@@ -228,6 +243,9 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
       })
     }
 
+    if (nextManifest && config.pruneNamingManifest === true) {
+      pruned = pruneSourceNames(nextManifest, config)
+    }
     const figma = loaded.find(
       item => item.type === 'figma' && item.lastModified,
     )
@@ -265,6 +283,10 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
     diff.removed = []
   }
   const files: string[] = []
+  const removedFiles: string[] = []
+  const namingManifest = complete ? currentNamingManifest(nextManifest, config) : undefined
+  // Match parsed cache hits and isolate callers from IconSet's null-prototype dictionaries.
+  const regions = regionSnapshots(config, cwd, new Map([...regional.outputs].map(([file, set]) => [resolve(cwd, file), structuredClone(set.export())])))
   report({ stage: 'export' })
   await checkpoint(options.signal)
   const extraTargets = [{ path: cacheMetaFile }, ...(manifest ? [{ path: manifestFile }] : [])]
@@ -340,9 +362,15 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
       if (manifest && nextManifest) {
         const stagedManifest = transaction.path(manifestFile)
         await mkdir(dirname(stagedManifest), { recursive: true })
-        if (complete) {
-          await writeFigmaNamingManifest(stagedManifest, nextManifest)
-          files.push(manifestFile)
+        if (complete && (namingManifest || pruned)) {
+          if (pruned && !Object.keys(nextManifest.sources).length) {
+            await rm(stagedManifest, { force: true })
+            removedFiles.push(manifestFile)
+          }
+          else {
+            await writeFigmaNamingManifest(stagedManifest, nextManifest)
+            files.push(manifestFile)
+          }
         }
         else {
           // A package clean may include the manifest's parent directory.
@@ -357,6 +385,9 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
             await rm(stagedManifest, { force: true })
           }
         }
+      }
+      if (pruned && complete && manifest && serializeFigmaNamingManifest(await readFigmaNamingManifest(manifestFile)) !== serializeFigmaNamingManifest(manifest)) {
+        throw new IconctlError('Figma naming manifest changed during sync. Retry before pruning assignments.')
       }
       assertNamesOwned()
       await transaction.commit(options.signal)
@@ -382,6 +413,9 @@ async function runSync(options: SyncOptions, assertNamesOwned: () => void = () =
     files,
     json,
     ...(naming.length ? { naming } : {}),
+    ...(namingPolicy ? { namingPolicy, removedFiles } : {}),
+    ...(namingManifest ? { namingManifest } : {}),
+    ...(regions.length ? { regionSnapshots: regions } : {}),
   }
   if (fileVersion) {
     result.fileVersion = fileVersion

@@ -71,6 +71,8 @@ describe('Figma naming preflight through the real CLI pipeline', () => {
     await runCli(['node', 'iconctl', 'preflight', '--json'])
     const report = JSON.parse(output)
     expect(report.complete).toBe(duplicates !== 'error')
+    expect(report.namingPolicy).toBe(duplicates === 'error' ? 'source' : 'preserve')
+    expect(report.naming[0].preserveNames).toBe(duplicates !== 'error')
     expect(process.exitCode).toBe(duplicates === 'error' ? 1 : 0)
     expect(report.issues).toHaveLength(2)
     expect(report.issues[0]).toMatchObject({

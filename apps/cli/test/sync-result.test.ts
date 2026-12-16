@@ -83,3 +83,20 @@ it('prints grouped naming warnings on otherwise complete syncs', async () => {
   expect(formatted).toContain('node: 1:3')
   expect(formatted).toContain('proposed: "bell-1-3"')
 })
+
+it('summarizes Figma snapshots and actual manifest removal without logging icon data or ownership', async () => {
+  const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+  const region = { sourceIndex: 0, fileKey: 'file', regionId: '1:2', prefix: 'ui', count: 1, outputFile: '/dist/ui.json' }
+  vi.mocked(sync).mockResolvedValue(syncResult({
+    complete: true,
+    namingPolicy: 'source',
+    regionSnapshots: [{ ...region, json: { prefix: 'ui', icons: { bell: { body: '<path/>' } } } }],
+    removedFiles: ['/old/names.json'],
+  }))
+  await runCli(['node', 'iconctl', 'sync', '--json'])
+  const report = JSON.parse(String(write.mock.calls[0]![0]))
+  expect(report.namingPolicy).toBe('source')
+  expect(report.regions).toEqual([region])
+  expect(report.removedFiles).toEqual(['/old/names.json'])
+  expect(report).not.toHaveProperty('namingManifest')
+})

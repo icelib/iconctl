@@ -1,5 +1,6 @@
 import type { IconifyJSON } from '@iconify/types'
 import type { ResolvedIconctlConfig } from './config'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
@@ -22,9 +23,10 @@ export interface OutputProof {
 interface ProofOptions {
   signal?: AbortSignal
   stagedPath?: (path: string) => string
+  capture?: Map<string, IconifyJSON | undefined>
 }
 
-async function fingerprint(file: string, optional: boolean, signal?: AbortSignal): Promise<string | null> {
+async function fingerprint(file: string, optional: boolean, { signal, capture }: ProofOptions): Promise<string | null> {
   await checkpoint(signal)
   const before = await lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (optional && error.code === 'ENOENT') {
@@ -38,11 +40,14 @@ async function fingerprint(file: string, optional: boolean, signal?: AbortSignal
   if (!before.isFile()) {
     throw new IconctlError(`Managed output is not a regular file: ${file}`)
   }
+  // Reuse the verified bytes for cached region snapshots, avoiding a second read after the remote request.
+  const chunks: Buffer[] | undefined = capture?.has(file) ? [] : undefined
   const hash = createHash('sha256')
   try {
     for await (const chunk of createReadStream(file, { signal })) {
       throwIfAborted(signal)
       hash.update(chunk)
+      chunks?.push(chunk)
     }
   }
   catch (error) {
@@ -53,6 +58,9 @@ async function fingerprint(file: string, optional: boolean, signal?: AbortSignal
   if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size
     || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
     throw new IconctlError(`Managed output changed while checking completion: ${file}`)
+  }
+  if (chunks) {
+    capture!.set(file, JSON.parse(Buffer.concat(chunks).toString('utf8')))
   }
   return hash.digest('hex')
 }
@@ -105,7 +113,7 @@ export async function captureOutputProof(
   for (const file of files) {
     artifacts.push({
       path: file.path,
-      sha256: await fingerprint(options.stagedPath?.(file.path) ?? file.path, file.optional === true, options.signal),
+      sha256: await fingerprint(options.stagedPath?.(file.path) ?? file.path, file.optional === true, options),
     })
   }
   return { version: 5, artifacts }
@@ -117,6 +125,7 @@ export async function matchesOutputProof(
   json: IconifyJSON,
   cwd: string,
   signal?: AbortSignal,
+  capture?: Map<string, IconifyJSON | undefined>,
 ): Promise<boolean> {
   await checkpoint(signal)
   try {
@@ -136,7 +145,7 @@ export async function matchesOutputProof(
     })) {
       return false
     }
-    const current = await captureOutputProof(config, json, cwd, { ...(signal ? { signal } : {}) })
+    const current = await captureOutputProof(config, json, cwd, { ...(signal ? { signal } : {}), ...(capture ? { capture } : {}) })
     return current.artifacts.every((item, index) => item.sha256 === artifacts[index].sha256)
   }
   catch {

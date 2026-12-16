@@ -21,7 +21,7 @@ export { compareIconSets, diffIconSets, type IconComparisonEntry, type IconDiff,
 export { renderDiffHtml, renderDiffMarkdown, writeDiffHtml, type WriteDiffHtmlOptions, writeDiffMarkdown } from './diff-preview'
 export { formatSyncIssues, IconctlAbortError, IconctlError, type IconctlErrorOptions, IconctlSyncError, type SerializedIconctlError, serializeIconctlError, type SerializeIconctlErrorOptions, type SyncIssue } from './errors'
 export { exportOutputs, generateIconNameTypes, readPreviousIconJson } from './export'
-export type { FigmaNamingManifest, FigmaNamingManifestSource, FigmaNamingMapping, FigmaNamingPlan } from './figma-naming-plan'
+export { type FigmaNamingManifest, type FigmaNamingManifestSource, type FigmaNamingMapping, type FigmaNamingPlan, type FigmaNamingPolicy, type FigmaNamingReconciliation, reconcileFigmaNamingManifest, resolveFigmaNamingPolicy, validateFigmaNamingManifest } from './figma-naming-plan'
 export { type FigmaNamingPreflightOptions, type FigmaNamingPreflightResult, preflightFigmaNaming } from './figma-preflight'
 export { getFigmaAuthStatus, logoutFigma } from './figma/auth'
 export type { FigmaAuth } from './figma/auth'
@@ -35,6 +35,7 @@ export { defaultIconNameForNode, type FigmaNameTransform, type FigmaNamingNode, 
 export { renderPreviewHtml, writePreviewHtml, type WritePreviewHtmlOptions } from './preview'
 export { processIconSet } from './process'
 export type { SyncProgressEvent, SyncProgressHandler, SyncProgressStage } from './progress'
+export type { FigmaRegionSnapshot } from './region-outputs'
 export type { FigmaAuthOptions, RequestOptions } from './request-options'
 export {
   type IconfontJsToSvgOptions,
