@@ -1,7 +1,7 @@
 {
   "name": "@iconctl/console-runner",
   "type": "module",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Iconctl console runner",
   "author": "ice breaker <1324318532@qq.com>",
