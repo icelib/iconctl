@@ -21,7 +21,7 @@ assert((await realpath(entry)).startsWith(join(consumer, 'node_modules')))
 assert(entry.endsWith(mode === 'cjs' ? '.cjs' : '.mjs'))
 const core = mode === 'cjs' ? require('@iconctl/core') : await import('@iconctl/core')
 
-for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth', 'createFigmaAuthProvider', 'createFileFigmaCredentialStore', 'createIconBundle', 'validateIconBundle', 'compareIconBundles', 'hashIconBundle']) {
+for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth', 'createFigmaAuthProvider', 'createFileFigmaCredentialStore', 'createIconBundle', 'validateIconBundle', 'compareIconBundles', 'hashIconBundle', 'formatIconctlError']) {
   assert.equal(typeof core[name], 'function', `Missing SDK export: ${name}`)
 }
 
@@ -89,6 +89,12 @@ try {
   assert.equal(core.serializeIconctlError(new Error('x'.repeat(5000))).truncated, true)
   assert.equal(new core.IconctlAbortError().code, 'ABORT_ERR')
 
+  const hostOptions = { env: { HOST_API_KEY: 'host-credential-value' }, redactions: [/giga_key_[\w-]+/g] }
+  const hostError = new core.IconctlError('host-credential-value giga_key_private', { code: 'HOST_ERROR', httpStatus: 503 })
+  const hostSafe = core.serializeIconctlError(hostError, hostOptions)
+  assert.equal(hostSafe.message, '[redacted] [redacted]')
+  assert.equal(core.formatIconctlError(hostError, hostOptions), '[redacted] [redacted] [HOST_ERROR, HTTP 503]')
+
   const before = await readdir(fixture)
   const inspection = await core.inspectFigmaAuth({ token: secret, env: { ICONCTL_FIGMA_CREDENTIALS_FILE: join(fixture, 'absent/figma.json'), FIGMA_CLIENT_ID: 'incomplete-client' } })
   assert.equal(inspection.source, 'config-token')
@@ -130,7 +136,7 @@ if (await (await provider()).token() !== 'rotated') throw new Error('Persistence
 
   const probe = join(fixture, `consumer.${mode === 'esm' ? 'mts' : 'cts'}`)
   await writeFile(probe, `import {
-  IconctlError, IconctlSyncError, inspectFigmaAuth, serializeIconctlError, sync, resolveConfig,
+  IconctlError, IconctlSyncError, inspectFigmaAuth, serializeIconctlError, formatIconctlError, sync, resolveConfig,
   createFigmaAuthProvider, createFileFigmaCredentialStore, type FigmaAuthProvider, type FigmaCredentialStore, type FigmaCredentials,
 
   createIconBundle, validateIconBundle, compareIconBundles, hashIconBundle, type IconBundle, type IconBundleComparison,
@@ -157,8 +163,10 @@ const error = new IconctlError('failure', errorOptions)
 error.sourceIndex ??= 0
 const issue: SyncIssue = { name: 'home', message: 'retry', stage: 'download', ...errorOptions, fileKey: 'design-file', nodeId: '1:2' }
 const failure = new IconctlSyncError([issue], 'sync failed', errorOptions)
-const serialization: SerializeIconctlErrorOptions = { secrets: ['secret'] as const }
+const serialization: SerializeIconctlErrorOptions = { secrets: ['secret'] as const, env: { HOST_TOKEN: 'secret' }, redactions: [/host_key_/] as const }
 const safe: SerializedIconctlError = serializeIconctlError(failure, serialization)
+const formatted: string = formatIconctlError(failure, serialization)
+void formatted
 const onProgress: SyncProgressHandler = (event: SyncProgressEvent) => { const stage: SyncProgressStage = event.stage; void stage }
 const options: SyncOptions = { ...auth, config: resolveConfig(${settings}), onProgress }
 const running = sync(options)

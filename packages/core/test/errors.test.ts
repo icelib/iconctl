@@ -1,5 +1,6 @@
-import type { SyncIssue } from '../src/errors'
-import { formatSyncIssues, IconctlAbortError, IconctlError, IconctlSyncError, serializeIconctlError } from '../src/errors'
+import type { SerializeIconctlErrorOptions, SyncIssue } from '../src/errors'
+import { Buffer } from 'node:buffer'
+import { formatIconctlError, formatSyncIssues, IconctlAbortError, IconctlError, IconctlSyncError, serializeIconctlError } from '../src/errors'
 
 it('preserves the existing formatting for issues without collision groups', () => {
   const issues: SyncIssue[] = [
@@ -253,4 +254,166 @@ it('handles cycles, unknown thrown values and hostile properties without invokin
   proxy.revoke()
   expect(() => serializeIconctlError({ message: 'safe root', issues: proxy.proxy })).not.toThrow()
   expect(serializeIconctlError(new Error('\u001B[31mred error\u001B[39m\n    at privateStackFrame (file.js:1:1)')).message).toBe('red error')
+})
+
+it('uses explicitly injected environment secrets without scanning ambient environment', () => {
+  vi.stubEnv('HOST_PRIVATE_TOKEN', 'ambient-value-keep')
+  try {
+    const env = {
+      HOST_TOKEN: 'token-a/with space',
+      CLIENT_SECRET: 'secret-b+extra',
+      PASSWORD: 'password-c',
+      APIKEY: 'api-d',
+      API_KEY: 'api-e',
+      ACCESSKEY: 'access-f',
+      ACCESS_KEY: 'access-g',
+      CREDENTIAL: 'credential-h',
+      NOT_SENSITIVE: 'visible-value',
+      EMPTY_TOKEN: '',
+      UNSET_TOKEN: undefined,
+    }
+    const credentials = Object.entries(env).filter(([key, value]) => key !== 'NOT_SENSITIVE' && value).map(([, value]) => value!)
+    const variants = credentials.flatMap(value => [value, encodeURIComponent(value), encodeURIComponent(encodeURIComponent(value)), Buffer.from(value).toString('base64'), new URLSearchParams({ value }).toString().slice(6).replace(/%[\dA-F]{2}/g, match => match.toLowerCase())])
+    const error = new Error([...variants, env.NOT_SENSITIVE, 'ambient-value-keep'].join(' | '))
+    expect(serializeIconctlError(new Error('ambient-value-keep')).message).toBe('ambient-value-keep')
+    const safe = serializeIconctlError(error, { env })
+    for (const variant of variants) {
+      expect(safe.message).not.toContain(variant)
+    }
+    expect(safe.message).toContain('visible-value')
+    expect(safe.message).toContain('ambient-value-keep')
+  }
+  finally {
+    vi.unstubAllEnvs()
+  }
+})
+
+it('applies host patterns globally without touching regex state or invoking overrides', () => {
+  const getter = vi.fn(() => {
+    throw new Error('do not invoke')
+  })
+  const pattern = /giga_key_[\w-]+/iy
+  pattern.lastIndex = 7
+  for (const key of ['source', 'flags', 'global', 'ignoreCase', 'sticky', 'exec']) {
+    Object.defineProperty(pattern, key, { get: getter })
+  }
+  const error = new Error('Request GIGA_KEY_one and giga_key_two failed')
+  expect(serializeIconctlError(error).message).toContain('giga_key_two')
+  expect(serializeIconctlError(error, { redactions: [pattern] }).message).toBe('Request [redacted] and [redacted] failed')
+  expect(pattern.lastIndex).toBe(7)
+  expect(getter).not.toHaveBeenCalled()
+  expect(serializeIconctlError(new Error('line-one\nline-two'), { redactions: [/^line-.+$/m] }).message).toBe('[redacted]\n[redacted]')
+})
+
+it('redacts encoded query keys, fragments, credentials and nested signed URLs', () => {
+  const message = [
+    'https://cdn.example/a?%74oken=encoded-one&%2574oken=encoded-two&ok=visible',
+    'https://cdn.example/a#access_key=fragment-three',
+    'https://cdn.example/a?%74oken=bad%zz-malformed-value',
+    'https://host.example/?next=https%3A%2F%2Fcdn.example%2Fa%3FX-Amz-Signature%3Dnested-four',
+    'https://user-five:pass-six@api.example/a',
+    'https://host.example/?next=https%3A%2F%2Fencoded-user%3Aencoded-pass%40api.example%2Fa',
+    'Basic base64-seven Bearer bearer-eight',
+  ].join('\n')
+  const safe = serializeIconctlError(new Error(message))
+  for (const hidden of ['encoded-one', 'encoded-two', 'fragment-three', 'malformed-value', 'nested-four', 'user-five', 'pass-six', 'encoded-user', 'encoded-pass', 'base64-seven', 'bearer-eight']) {
+    expect(safe.message).not.toContain(hidden)
+  }
+  expect(safe.message).toContain('ok=visible')
+  expect(safe.message).toContain('https://cdn.example/a')
+})
+
+it('cleans controls and sanitizes every nested diagnostic while retaining retry metadata', () => {
+  const secret = 'private-nested-value'
+  const error = new IconctlSyncError([{
+    name: 'home',
+    stage: 'download',
+    message: `\u001B[31m${secret}\u001B[0m`,
+    code: 'FIGMA_HTTP_ERROR',
+    httpStatus: 429,
+    retryAfterMs: 1000,
+    retryable: true,
+    sourceIndex: 2,
+  }], 'Failed\r\nNext\u0000\u202E line', {
+    code: 'SYNC_FAILED',
+    httpStatus: 502,
+    sourceType: 'figma',
+    operation: 'download',
+    cause: new AggregateError([new Error(`Read '/Users/private/credentials.json' ${secret}\n    at privateFrame (private.js:1:1)`)], 'Nested\u0007 failure'),
+  })
+  const safe = serializeIconctlError(error, { env: { PRIVATE_TOKEN: secret } })
+  const text = JSON.stringify(safe)
+  for (const hidden of [secret, 'Users/private', 'privateFrame', '\\u0000', '\\u202e', '\\u001b', '\\u0007']) {
+    expect(text).not.toContain(hidden)
+  }
+  expect(safe.message).toContain('Failed\nNext line')
+  expect(safe).toMatchObject({ code: 'SYNC_FAILED', httpStatus: 502, sourceType: 'figma', operation: 'download', issues: [{ httpStatus: 429, retryAfterMs: 1000, retryable: true, sourceIndex: 2 }] })
+  expect(safe.cause?.errors?.[0]?.message).toBe('Read \'[path]\' [redacted]')
+})
+
+it('handles overlapping short secrets in a single pass and protects known secrets before custom rules', () => {
+  const safe = serializeIconctlError(new Error('abcd abc a'), { secrets: ['a', 'abc', 'abcd', '[', 'redacted'] })
+  expect(safe.message).toBe('[redacted] [redacted] [redacted]')
+  expect(serializeIconctlError(new Error('abc-very-private-end'), { secrets: ['abc-very-private-end'], redactions: [/abc/g] }).message).toBe('[redacted]')
+  expect(serializeIconctlError(new Error('abcd'), { secrets: ['abc', 'bcd'] }).message).toBe('[redacted]')
+  const escaped = 'special.*+?^${}()|[]\\ value'
+  expect(serializeIconctlError(new Error(escaped), { secrets: [escaped] }).message).toBe('[redacted]')
+  const controls = 'before\u0000after'
+  expect(serializeIconctlError(new Error(controls), { secrets: [controls] }).message).toBe('[redacted]')
+})
+
+it('fails closed for oversized or invalid custom redaction configuration and huge text', () => {
+  const error = new Error('do-not-expose')
+  const configurations: SerializeIconctlErrorOptions[] = [
+    { secrets: Array.from<string>({ length: 257 }).fill('known') },
+    { secrets: ['x'.repeat(64_001)] },
+    { env: Object.fromEntries(Array.from({ length: 2049 }, (_, index) => [`KEY_${index}`, 'value'])) },
+    { redactions: Array.from<RegExp>({ length: 33 }).fill(/known/) },
+    { redactions: [new RegExp('x'.repeat(4097))] },
+    { redactions: [{} as RegExp] },
+  ]
+  for (const options of configurations) {
+    expect(serializeIconctlError(error, options).message).toBe('[Error text omitted]')
+  }
+  const longSecret = 'x'.repeat(65_000)
+  expect(serializeIconctlError(new Error(longSecret)).message).toBe('[Oversized error text omitted]')
+  const expanded = serializeIconctlError(new Error('x'.repeat(8000)), { redactions: [/x/, /./] })
+  expect(expanded.message).toBe('[Oversized error text omitted]')
+})
+
+it('ignores getters in host options and handles revoked proxies', () => {
+  const getter = vi.fn(() => {
+    throw new Error('do not invoke')
+  })
+  const env = Object.defineProperty({}, 'HOST_TOKEN', { enumerable: true, get: getter })
+  const options = Object.defineProperty({ env }, 'redactions', { get: getter })
+  expect(serializeIconctlError(new Error('visible'), options).message).toBe('visible')
+  const revoked = Proxy.revocable({}, {})
+  revoked.revoke()
+  expect(serializeIconctlError(revoked.proxy).message).toBe('Unknown error')
+  expect(serializeIconctlError(new Error('hidden'), { env: revoked.proxy }).message).toBe('[Error text omitted]')
+  expect(getter).not.toHaveBeenCalled()
+})
+
+it('formats sanitized messages, codes, HTTP statuses, issues, causes and aggregate children', () => {
+  const error = new IconctlError('Task failed', { code: 'SYNC_FAILED', httpStatus: 502, cause: new AggregateError([new Error('giga_key_secret')], 'Provider failed') })
+  Object.assign(error, { issues: [{ name: 'home', stage: 'download', message: 'Retry later' }] })
+  expect(formatIconctlError(error, { redactions: [/giga_key_\w+/] })).toBe([
+    'Task failed [SYNC_FAILED, HTTP 502]',
+    '- home [download] Retry later',
+    'Caused by Provider failed',
+    'Caused by - [redacted]',
+  ].join('\n'))
+  expect(formatIconctlError(new Error('simple'))).toBe('simple')
+  expect(formatIconctlError({ message: '', name: 'CustomError' })).toBe('CustomError')
+  const huge = new AggregateError(Array.from({ length: 10 }, () => new Error('x'.repeat(4000))), 'many')
+  expect(formatIconctlError(huge).length).toBeLessThanOrEqual(8000)
+  expect(formatIconctlError(huge)).toContain('[truncated]')
+})
+
+it('counts unique secrets once when enforcing the configuration character budget', () => {
+  const secret = 'x'.repeat(33_000)
+  const options = { secrets: [secret, secret], env: { SAME_TOKEN: secret } }
+  expect(serializeIconctlError(new Error('visible'), options).message).toBe('visible')
+  expect(serializeIconctlError(new Error(secret), options).message).toBe('[redacted]')
 })
