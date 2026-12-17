@@ -21,7 +21,7 @@ assert((await realpath(entry)).startsWith(join(consumer, 'node_modules')))
 assert(entry.endsWith(mode === 'cjs' ? '.cjs' : '.mjs'))
 const core = mode === 'cjs' ? require('@iconctl/core') : await import('@iconctl/core')
 
-for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth', 'createIconBundle', 'validateIconBundle', 'compareIconBundles', 'hashIconBundle']) {
+for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth', 'createFigmaAuthProvider', 'createFileFigmaCredentialStore', 'createIconBundle', 'validateIconBundle', 'compareIconBundles', 'hashIconBundle']) {
   assert.equal(typeof core[name], 'function', `Missing SDK export: ${name}`)
 }
 
@@ -100,6 +100,28 @@ try {
   assert.deepEqual(await readdir(fixture), before)
   assert.equal(requests, 0)
 
+  const store = core.createFileFigmaCredentialStore({ directory: join(fixture, 'durable') })
+  const provider = core.createFigmaAuthProvider({ store, env: { FIGMA_TOKEN: 'offline-pat' } })
+  assert.equal(await (await provider()).token(), 'offline-pat')
+  assert.equal((await provider.inspect()).source, 'environment-token')
+  // Independent processes exercise the file adapter lock and resume rotated state.
+  const childFile = join(fixture, 'durable.mjs')
+  await writeFile(childFile, `import { createFigmaAuthProvider, createFileFigmaCredentialStore } from '@iconctl/core'
+import { appendFile } from 'node:fs/promises'
+const directory = process.argv[2]
+globalThis.fetch = async () => {
+  await appendFile(directory + '/requests', 'refresh\\n')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  return Response.json({ access_token: 'rotated', refresh_token: 'rotated-refresh', token_type: 'bearer', expires_in: 3600 })
+}
+const provider = createFigmaAuthProvider({ store: createFileFigmaCredentialStore({ directory }), env: { FIGMA_CLIENT_ID: 'client', FIGMA_CLIENT_SECRET: 'secret', FIGMA_REFRESH_TOKEN: 'bootstrap' } })
+if (await (await provider()).token() !== 'rotated') throw new Error('Persistence failed')
+`)
+  const directory = join(fixture, 'process-store')
+  await mkdir(directory)
+  await Promise.all([0, 1].map(() => exec(process.execPath, [childFile, directory], { timeout: 20000 })))
+  assert.equal((await readFile(join(directory, 'requests'), 'utf8')).trim(), 'refresh')
+
   const bundle = core.createIconBundle(result, { mode: 'strict' })
   core.validateIconBundle(bundle)
   assert.equal(core.hashIconBundle(bundle, { mode: 'strict' }).length, 64)
@@ -109,11 +131,20 @@ try {
   const probe = join(fixture, `consumer.${mode === 'esm' ? 'mts' : 'cts'}`)
   await writeFile(probe, `import {
   IconctlError, IconctlSyncError, inspectFigmaAuth, serializeIconctlError, sync, resolveConfig,
+  createFigmaAuthProvider, createFileFigmaCredentialStore, type FigmaAuthProvider, type FigmaCredentialStore, type FigmaCredentials,
+
   createIconBundle, validateIconBundle, compareIconBundles, hashIconBundle, type IconBundle, type IconBundleComparison,
   type IconctlErrorOptions, type SerializedIconctlError, type SerializeIconctlErrorOptions, type SyncIssue,
   type RequestOptions, type FigmaAuthOptions, type SyncOptions, type SyncProgressEvent, type SyncProgressHandler, type SyncProgressStage,
   type FigmaAuthInspection, type FigmaAuthSource, type FigmaAuthSourceInspection, type InspectFigmaAuthOptions,
 } from '@iconctl/core'
+const store: FigmaCredentialStore = createFileFigmaCredentialStore({ directory: '/private/credentials' })
+const provider: FigmaAuthProvider = createFigmaAuthProvider({ store, env: {} })
+const withProvider: SyncOptions = { config: resolveConfig(${settings}), figmaAuthProvider: provider }
+const custom: FigmaCredentialStore = { read: async () => undefined, update: async (identity, action) => action(undefined) }
+const credentials: Promise<FigmaCredentials | undefined> = custom.read('identity')
+void withProvider; void credentials
+
 const bundle: IconBundle = createIconBundle({ complete: true, json: { prefix: 'sdk', icons: {} } })
 validateIconBundle(bundle)
 const hash: string = hashIconBundle(bundle)

@@ -242,6 +242,55 @@ Only `verify: true` performs network checks, and only for the selected source. W
 
 Verification never refreshes local OAuth, including expired credentials, and does not write credentials or response caches. Environment OAuth verification uses the same identity's in-memory session as normal sync and refreshes it when needed, retaining rotated credentials for subsequent syncs. Its `expiresAt` remains `null` because that session does not expose expiry metadata. A refresh rejection with HTTP 400, 401 or 403 is invalid. A network refresh can affect the provider's active token, so coordinate jobs sharing an authorization across processes. Caller abort rejects with `IconctlAbortError`; other check failures appear in the selected source's sanitized `error`. `unknown` should remain distinguishable from invalid credentials in the host UI.
 
+## Durable server OAuth
+
+`createFigmaAuthProvider` opts environment OAuth into persistent rotation. Existing
+config-token, environment-token, environment-OAuth and local-login priority is
+preserved. The default SDK authentication remains unchanged.
+
+```ts
+import { createFigmaAuthProvider, createFileFigmaCredentialStore, sync } from '@iconctl/core'
+
+const provider = createFigmaAuthProvider({
+  store: createFileFigmaCredentialStore({ directory: '/private/data/credentials/figma-oauth' }),
+  env: process.env,
+})
+const status = await provider.inspect()
+await sync({ config, figmaAuthProvider: provider })
+// Explicit administrative refresh, returning secret-free local status.
+await provider.refresh({ oauthTimeoutMs: 15_000 })
+```
+
+The provider captures an environment copy. Set the complete `FIGMA_CLIENT_ID`,
+`FIGMA_CLIENT_SECRET`, `FIGMA_REFRESH_TOKEN` bootstrap triple. Identity is SHA-256
+of `JSON.stringify([trimmedClientId, trimmedClientSecret, trimmedRefreshToken])`.
+Each identity uses a version-1 `<identity>.json` file, compatible with existing
+Giga server storage when pointed at its `credentials/figma-oauth` directory.
+Keep the original bootstrap triple after rotation. Changing it selects a new
+identity. Store files contain secrets and require private storage and backups.
+
+`inspect()` reads local state only. Unverified tokens have `unknown` validity.
+It never creates directories, refreshes or verifies with Figma. Normal use
+refreshes five minutes before expiry and retries a rejected access token.
+`refresh()` forces the selected OAuth source to refresh, and leaves PATs unchanged.
+
+File storage reuses cross-process locks, atomic replacement and mode `0600`.
+`FigmaCredentialStore` supports custom database/secret-store adapters through
+`read(identity)` and `update(identity, action)`. The adapter must hold an
+identity-scoped cross-process lock for the entire read/action/write transaction,
+atomically persist the callback result before resolving, and retain the previous
+record when the callback fails. Core deduplicates refreshes within each adapter
+instance. Database encryption, lock renewal and backup policy belong to the host.
+
+Pass per-call cancellation/deadlines with `provider(source, sourceIndex, options)`
+or configure them on the provider. The callable can be supplied directly to both
+`sync` and `preflightFigmaNaming`. Their own request signals do not automatically
+change a custom provider's policy. Cancellation stops that caller's wait. Shared
+refresh work continues under its own deadline and persists a successfully rotated
+refresh token even after all waiters cancel. A timeout is not proof that rotation
+was rolled back. Retry through the same store. Persistence failures require
+operator attention because a provider may already have consumed the old token.
+
 ## Multi-collection snapshots
 
 `createIconBundle(result)` detaches a portable version-1 snapshot from a complete
