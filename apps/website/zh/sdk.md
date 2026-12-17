@@ -241,3 +241,44 @@ const verifiedReport = await inspectFigmaAuth({
 只有 `verify: true` 才请求网络，而且只检查选中来源。未传 `file` 时请求 `/v1/me`；传入 `file` 时通过 `depth=1` 发起最小文件请求。HTTP 401 标记为无效凭据；普通文件 HTTP 403 或 429 返回 `unknown` 并附带 HTTP 诊断，不能据此判定 token 无效。未选中来源不会进行网络验证，但本地可知的配置错误和过期状态仍会展示。
 
 验证不会刷新本地 OAuth，包括已过期凭据，也不写入凭据或响应缓存。环境 OAuth 验证与正常同步共用同一身份的内存会话，在需要时刷新，并保留轮换后的凭据供后续同步使用。该会话未提供过期元数据，因此 `expiresAt` 仍为 `null`。刷新收到 HTTP 400、401 或 403 时标记为无效。网络刷新可能影响服务商当前生效的 token，因此跨进程共享授权的任务仍需协调。调用者取消时抛出 `IconctlAbortError`；其他检查失败放在选中来源的脱敏 `error` 中。宿主界面应将 `unknown` 与无效凭据区分展示。
+
+## 服务端 OAuth 持久化
+
+`createFigmaAuthProvider` 为环境 OAuth 提供可选的持久化轮换管理，继续遵循配置
+Token、环境 Token、环境 OAuth、本地登录的认证优先级。默认 SDK 认证行为保持不变。
+
+```ts
+import { createFigmaAuthProvider, createFileFigmaCredentialStore, sync } from '@iconctl/core'
+
+const provider = createFigmaAuthProvider({
+  store: createFileFigmaCredentialStore({ directory: '/private/data/credentials/figma-oauth' }),
+  env: process.env,
+})
+const status = await provider.inspect()
+await sync({ config, figmaAuthProvider: provider })
+await provider.refresh({ oauthTimeoutMs: 15_000 })
+```
+
+Provider 在创建时复制环境变量。环境 OAuth 必须完整提供 `FIGMA_CLIENT_ID`、
+`FIGMA_CLIENT_SECRET`、`FIGMA_REFRESH_TOKEN`。身份标识是去除首尾空白后的三项值
+组成数组，经 `JSON.stringify` 和 SHA-256 得出的哈希。每个身份使用版本 1 的
+`<identity>.json` 文件，目录指向已有 `credentials/figma-oauth` 时可复用 Giga
+服务端凭据。轮换后保留原始启动三元组，修改三元组会选择新身份。文件包含敏感
+凭据，需要使用私有目录并保护备份。
+
+`inspect()` 只读本地状态，不创建目录、不刷新、不访问 Figma。未联网验证的有效性
+为 `unknown`。正常认证提前五分钟刷新过期凭据，收到被拒绝的访问 Token 后重新
+刷新。`refresh()` 显式刷新选中的 OAuth 来源，PAT 保持不变，返回结果不包含凭据。
+
+文件适配器复用跨进程锁、原子替换及 `0600` 文件权限。自定义
+`FigmaCredentialStore` 实现 `read(identity)` 和 `update(identity, action)`。
+适配器须在完整的读取、回调、持久化事务期间持有身份级跨进程锁，原子保存回调
+结果后再返回，回调失败时保留原记录。Core 在同一适配器实例内合并并发刷新。
+数据库加密、锁续期和备份策略由宿主负责。
+
+可在 Provider 上配置取消和超时，也可通过 `provider(source, sourceIndex, options)`
+传入单次策略。Provider 可直接交给 `sync` 和 `preflightFigmaNaming`，它们的请求
+信号不会自动改变自定义 Provider 的策略。取消只结束当前调用方的等待，共享刷新
+继续使用自己的截止时间，即使所有等待方取消，也会保存已经成功轮换的凭据。
+超时不代表轮换已回滚，请通过同一存储重试。如果持久化失败，旧刷新 Token 可能
+已被上游消耗，需要运维处理。
