@@ -20,7 +20,7 @@ function identity(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function environmentCredentials(env: NodeJS.Dict<string>) {
+export function environmentCredentials(env: NodeJS.Dict<string>) {
   const clientId = env['FIGMA_CLIENT_ID']?.trim()
   const clientSecret = env['FIGMA_CLIENT_SECRET']?.trim()
   const refreshToken = env['FIGMA_REFRESH_TOKEN']?.trim()
@@ -60,7 +60,7 @@ interface RefreshFlight {
 const environmentSessions = new Map<string, OAuthSession>()
 const refreshFlights = new Map<string, RefreshFlight>()
 
-function sharedRefresh(key: string, timeoutMs: number, update: (signal: AbortSignal) => Promise<FigmaCredentials>): Promise<FigmaCredentials> {
+export function sharedRefresh(key: string, timeoutMs: number, update: (signal: AbortSignal) => Promise<FigmaCredentials>): Promise<FigmaCredentials> {
   const existing = refreshFlights.get(key)
   if (existing) {
     existing.extend(timeoutMs)
@@ -108,7 +108,7 @@ function sharedRefresh(key: string, timeoutMs: number, update: (signal: AbortSig
 
 // Shared work owns the adaptive deadline above. Each waiter separately enforces
 // its policy; disable the nested fixed deadline so a later sibling can extend it.
-function sharedCredentials(credentials: Parameters<typeof refreshFigmaCredentials>[0], signal: AbortSignal) {
+export function sharedCredentials(credentials: Parameters<typeof refreshFigmaCredentials>[0], signal: AbortSignal) {
   return refreshFigmaCredentials(credentials, { signal, oauthTimeoutMs: Number.MAX_SAFE_INTEGER })
 }
 
