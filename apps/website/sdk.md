@@ -241,3 +241,46 @@ The result is `{ source, sources }`. Each source reports `configured`, `selected
 Only `verify: true` performs network checks, and only for the selected source. Without `file`, it requests `/v1/me`; with `file`, it makes a minimal file request with `depth=1`. HTTP 401 marks credentials invalid. An ordinary file HTTP 403 or 429 reports `unknown` with the HTTP diagnostic; it does not prove that the token is invalid. Nonselected sources are not verified, while locally known configuration errors and expiry remain visible.
 
 Verification never refreshes local OAuth, including expired credentials, and does not write credentials or response caches. Environment OAuth verification uses the same identity's in-memory session as normal sync and refreshes it when needed, retaining rotated credentials for subsequent syncs. Its `expiresAt` remains `null` because that session does not expose expiry metadata. A refresh rejection with HTTP 400, 401 or 403 is invalid. A network refresh can affect the provider's active token, so coordinate jobs sharing an authorization across processes. Caller abort rejects with `IconctlAbortError`; other check failures appear in the selected source's sanitized `error`. `unknown` should remain distinguishable from invalid credentials in the host UI.
+
+## Multi-collection snapshots
+
+`createIconBundle(result)` detaches a portable version-1 snapshot from a complete
+sync result. It retains merged JSON and regional JSON, `sourceIndex`, `fileKey`,
+`regionId` and `prefix`. Empty regions remain present. Runtime paths, counts and
+output destinations are omitted. Incomplete results and inconsistent region
+counts are rejected. Persist the returned bundle using your host's transaction.
+
+```ts
+import { createIconBundle, validateIconBundle, compareIconBundles, hashIconBundle } from '@iconctl/core'
+
+const bundle = createIconBundle(result)
+validateIconBundle(savedBundle)
+const comparison = compareIconBundles(savedBundle, bundle)
+const hash = hashIconBundle(bundle)
+```
+
+General mode is the default. Region identity is the pair `sourceIndex` and
+`regionId`. Different collections may share a prefix and contain independently
+processed icons that a later source shadows in the merged output. `fileKey`
+remains metadata and a changed file is reported by `fileKeyChanged`.
+
+Pass `{ mode: 'strict' }` to any helper for Giga-compatible partition validation.
+The merged collection must be non-empty, regional prefixes must be unique, and
+every merged icon or alias must belong to exactly one region with equal effective
+rendering. Empty regions are allowed. Merged-only historical snapshots are also
+valid. Strict comparison identifies regional collections by prefix, so source
+reordering does not produce moves. General comparison uses the source/region pair.
+
+Comparison reuses Core's alias, dimension, transform and hidden-state resolution.
+It reports merged changes, per-collection changes, collection addition/removal
+including empty collections, and `moves` with removed/added membership keys.
+Metadata-only edits can change a hash without changing effective rendering.
+
+Hashes use canonical SHA-256 and ignore top-level `lastModified` in each collection.
+General hashes retain region identities and file keys. Strict hashes omit them,
+using the historical Giga `{ json, regions }` prefix-map content, or merged JSON
+alone when there are no regions. Object keys use `localeCompare` ordering and
+arrays retain their order. Hashes preserve stored JSON representation, so explicit
+defaults and aliases can hash differently while comparing as the same rendering.
+Only finite JSON data with at most 128 nested levels is accepted. Host-specific
+versioning, release notes, storage and publishing policies remain outside Core.

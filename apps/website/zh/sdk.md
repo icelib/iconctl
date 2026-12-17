@@ -241,3 +241,39 @@ const verifiedReport = await inspectFigmaAuth({
 只有 `verify: true` 才请求网络，而且只检查选中来源。未传 `file` 时请求 `/v1/me`；传入 `file` 时通过 `depth=1` 发起最小文件请求。HTTP 401 标记为无效凭据；普通文件 HTTP 403 或 429 返回 `unknown` 并附带 HTTP 诊断，不能据此判定 token 无效。未选中来源不会进行网络验证，但本地可知的配置错误和过期状态仍会展示。
 
 验证不会刷新本地 OAuth，包括已过期凭据，也不写入凭据或响应缓存。环境 OAuth 验证与正常同步共用同一身份的内存会话，在需要时刷新，并保留轮换后的凭据供后续同步使用。该会话未提供过期元数据，因此 `expiresAt` 仍为 `null`。刷新收到 HTTP 400、401 或 403 时标记为无效。网络刷新可能影响服务商当前生效的 token，因此跨进程共享授权的任务仍需协调。调用者取消时抛出 `IconctlAbortError`；其他检查失败放在选中来源的脱敏 `error` 中。宿主界面应将 `unknown` 与无效凭据区分展示。
+
+## 多集合快照
+
+`createIconBundle(result)` 从完整同步结果创建独立的版本 1 快照，保存合并 JSON、
+区域 JSON、`sourceIndex`、`fileKey`、`regionId` 和 `prefix`，保留空区域。
+运行路径、数量和输出位置不会进入快照。不完整结果及数量不一致的区域快照会被
+拒绝。宿主可使用自己的事务保存返回值。
+
+```ts
+import { createIconBundle, validateIconBundle, compareIconBundles, hashIconBundle } from '@iconctl/core'
+
+const bundle = createIconBundle(result)
+validateIconBundle(savedBundle)
+const comparison = compareIconBundles(savedBundle, bundle)
+const hash = hashIconBundle(bundle)
+```
+
+默认通用模式通过 `sourceIndex` 与 `regionId` 共同标识区域。不同集合可以复用
+prefix，也允许区域包含被后续来源覆盖、处理结果不同的图标。`fileKey` 作为元数据
+保留，文件发生变化时由 `fileKeyChanged` 报告。
+
+为任一工具传入 `{ mode: 'strict' }` 可启用兼容 Giga 的严格归属校验。合并集合必须
+非空，区域 prefix 必须唯一，每个合并图标或别名必须唯一归属一个区域，且最终渲染
+一致。区域可以为空，历史上只有合并集合的快照也受支持。严格比较通过 prefix
+识别集合，来源顺序变化不会产生迁移记录。通用比较通过来源与区域组合识别集合。
+
+比较复用 Core 对别名、尺寸、变换和隐藏状态的解析，报告合并集合变化、每区变化、
+包含空集合在内的集合增删，以及 `moves` 中移出和移入的集合标识。仅元数据变更
+可以改变哈希，同时保持最终渲染比较结果不变。
+
+哈希使用规范化 SHA-256，忽略每个集合顶层的 `lastModified`。通用哈希包含区域
+身份及文件标识。严格哈希排除这些标识，采用 Giga 历史 `{ json, regions }` prefix
+映射内容，没有区域时只对合并 JSON 计算哈希。对象键使用 `localeCompare` 排序，
+数组保留顺序。哈希保留 JSON 表达方式，显式默认值和别名的不同写法可能产生不同
+哈希，同时具有相同的最终渲染。输入仅接受有限数值的 JSON 数据，嵌套深度不超过
+128 层。版本策略、发布说明、存储和发布事务由宿主负责。

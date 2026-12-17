@@ -21,7 +21,7 @@ assert((await realpath(entry)).startsWith(join(consumer, 'node_modules')))
 assert(entry.endsWith(mode === 'cjs' ? '.cjs' : '.mjs'))
 const core = mode === 'cjs' ? require('@iconctl/core') : await import('@iconctl/core')
 
-for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth']) {
+for (const name of ['loadConfig', 'defineConfig', 'resolveConfig', 'sync', 'IconctlError', 'IconctlSyncError', 'IconctlAbortError', 'serializeIconctlError', 'inspectFigmaAuth', 'createIconBundle', 'validateIconBundle', 'compareIconBundles', 'hashIconBundle']) {
   assert.equal(typeof core[name], 'function', `Missing SDK export: ${name}`)
 }
 
@@ -100,13 +100,25 @@ try {
   assert.deepEqual(await readdir(fixture), before)
   assert.equal(requests, 0)
 
+  const bundle = core.createIconBundle(result, { mode: 'strict' })
+  core.validateIconBundle(bundle)
+  assert.equal(core.hashIconBundle(bundle, { mode: 'strict' }).length, 64)
+  assert.equal(core.compareIconBundles(bundle, structuredClone(bundle)).hasChanges, false)
+  assert.equal(core.compareIconBundles(undefined, bundle).merged.diff.added[0], 'home')
+
   const probe = join(fixture, `consumer.${mode === 'esm' ? 'mts' : 'cts'}`)
   await writeFile(probe, `import {
   IconctlError, IconctlSyncError, inspectFigmaAuth, serializeIconctlError, sync, resolveConfig,
+  createIconBundle, validateIconBundle, compareIconBundles, hashIconBundle, type IconBundle, type IconBundleComparison,
   type IconctlErrorOptions, type SerializedIconctlError, type SerializeIconctlErrorOptions, type SyncIssue,
   type RequestOptions, type FigmaAuthOptions, type SyncOptions, type SyncProgressEvent, type SyncProgressHandler, type SyncProgressStage,
   type FigmaAuthInspection, type FigmaAuthSource, type FigmaAuthSourceInspection, type InspectFigmaAuthOptions,
 } from '@iconctl/core'
+const bundle: IconBundle = createIconBundle({ complete: true, json: { prefix: 'sdk', icons: {} } })
+validateIconBundle(bundle)
+const hash: string = hashIconBundle(bundle)
+const comparison: IconBundleComparison = compareIconBundles(undefined, bundle)
+void hash; void comparison
 const request: RequestOptions = { requestTimeoutMs: 1000, oauthTimeoutMs: 1000 }
 const auth: FigmaAuthOptions = { ...request, signal: new AbortController().signal }
 const errorOptions: IconctlErrorOptions = { code: 'FIGMA_HTTP_ERROR', httpStatus: 429, retryable: true, retryAfterMs: 1000, sourceType: 'figma', sourceIndex: 0, operation: 'figma-svg', cause: new Error('cause') }
