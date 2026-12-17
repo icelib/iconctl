@@ -187,7 +187,51 @@ Call `serializeIconctlError(error, { secrets })` before storing an error or send
 | `cause`, `errors` | Bounded nested causes and aggregate errors |
 | `truncated` | Some details exceeded the serializer's limits |
 
-The serializer excludes stacks, request/response objects and arbitrary properties. It redacts recognized credential forms and the supplied secrets, including URL-encoded values. Supply every application-known credential, including tokens from source configuration or a custom authentication provider. It does not discover all application secrets or remove every filesystem path: include sensitive host values in `secrets` or map diagnostics to the public fields your API exposes. Render messages as text.
+The serializer excludes stacks, request/response objects and arbitrary properties.
+It cleans ANSI escapes, control characters and bidirectional text controls, strips
+recognized local paths and stack frames, and redacts recognized credentials and
+sensitive URL parameters, including encoded keys and nested signed URLs.
+
+Hosts can supply their own redaction configuration. Environment injection is
+explicit and the serializer never scans ambient `process.env`.
+
+```ts
+import { formatIconctlError, serializeIconctlError } from '@iconctl/core'
+
+const options = {
+  secrets: [configuredToken],
+  env: process.env,
+  redactions: [/host_key_[\w-]+/g],
+}
+const diagnostic = serializeIconctlError(error, options)
+const text = formatIconctlError(error, options)
+```
+
+| Option | Behavior |
+| --- | --- |
+| `secrets` | Removes literal and trimmed secrets, their cleaned-control forms, URL/form encodings and Base64 forms |
+| `env` | Treats non-empty values under keys matching `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`/`APIKEY`, `ACCESS_KEY`/`ACCESSKEY` or `CREDENTIAL` as secrets, case-insensitively |
+| `redactions` | Replaces every match with `[redacted]`, preserving native regex matching flags except sticky state and leaving caller `lastIndex` unchanged |
+
+Known secrets are removed before host regex rules. Host-specific key patterns stay
+in the host. Use trusted, simple, bounded regex patterns because synchronous
+JavaScript regex execution has no deadline and complex patterns can block the
+process. Getters and overridden RegExp methods are ignored.
+
+Diagnostics retain the existing traversal budgets of five levels, 32 errors,
+50 issues, ten aggregate children and 16,000 text characters, with at most 4,000
+characters per message. Input strings over 64,000 characters are omitted before
+truncation. Excessive redaction configuration or invalid regex entries omit error
+text instead of returning unsanitized text. Configuration limits are 256 explicit
+secrets, 2,048 environment keys, 32 regex rules, 4,096 characters per regex and
+64,000 combined secret characters before encoding expansion.
+
+`formatIconctlError()` renders the sanitized messages, codes, HTTP statuses,
+issues, causes and aggregate children as at most 8,000 characters of plain text.
+HTTP response mapping, localized messages and access policy remain host decisions.
+Supply all application-known credentials, including custom provider tokens. These
+helpers cannot discover every application secret or recognize every local path.
+Expose only the fields your API permits and render messages as text.
 
 A timeout or rate limit can be retried under a bounded host policy; invalid credentials and missing file access need a configuration change. Preserve the diagnostic and job ID so an operator can identify the failed stage and source.
 
